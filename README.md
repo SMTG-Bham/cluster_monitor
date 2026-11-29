@@ -101,6 +101,13 @@ python3 install.py
    whether to collect wait-time data, then writes `config.yaml` from `config.example.yaml`
    (comments kept; an existing config.yaml is backed up first)
 4. optionally installs a service that starts it automatically (see below)
+5. optionally installs the `hpcjobs` command (see "Command line" below)
+
+Running `install.py` again when `config.yaml` already exists opens **configuration mode**: it lists
+the clusters and lets you add more from `~/.ssh/config` (optionally testing each for Slurm / SGE),
+add an ssh alias by hand, enable / disable or delete a cluster, or regenerate everything. Only the
+affected lines of `config.yaml` change (comments are kept, a backup is made first); if the service
+is installed it offers to restart it. `hpcjobs configure` does the same.
 
 `config.yaml` is your own file and not tracked by git (the repo ships `config.example.yaml`),
 so pulling updates never conflicts with your settings. You can also copy
@@ -297,6 +304,24 @@ The fairshare summary (`sshare -U`) says how your fairshare compares with the ot
 queued jobs and how many times your share you've used. Clusters that only show you your own jobs
 (e.g. bluebear) give no position. Not available on SGE.
 
+### Command line (`hpcjobs`)
+A terminal view of the running dashboard (standard library only, Python ≥ 3.8). Install it with
+`install.py` (puts a small launcher in `~/.local/bin`, or `hpcjobs.cmd` in WindowsApps on Windows) or
+with `pip install .` in this folder (installs just `hpcjobs.py`; the dashboard itself still runs from
+this folder, and `install.py` records where that is in `~/.config/hpcjobs/home`).
+```bash
+hpcjobs                         # = hpcjobs show: compact overview that fits the terminal
+hpcjobs show -F                 # everything: folded partitions, all job groups, just finished
+hpcjobs show sulis gpulowpri    # one cluster, optionally one QoS or partition
+hpcjobs status                  # is the service running, which clusters connect, last refresh
+hpcjobs recommend               # where idle resources are within your limits, held jobs + release commands,
+                                # model's fastest places (--cpus 128 --time 48 --gpus 1 -c sulis)
+hpcjobs refresh [cluster]       # refresh all or one cluster, then show
+hpcjobs configure | restart | uninstall | web
+```
+It reads `/api/jobs` from the dashboard (address from `config.yaml`; override with `--url` or
+`HPCJOBS_URL`). Colours are off when piped or with `NO_COLOR`; `HPCJOBS_LANG=en|zh` picks the language.
+
 ### Schedulers (Slurm / SGE)
 
 Each cluster in `config.yaml` can set `scheduler: slurm` (default) or `scheduler: sge`.
@@ -404,6 +429,12 @@ python3 install.py
 3. 问监听地址、端口、自动刷新、历史时长、目录大小报警、要不要收集等待时间数据，
    以 `config.example.yaml` 为模板生成 `config.yaml`（保留注释；已有的会先备份）
 4. 可以顺便装成 systemd 服务（见下）
+5. 可以顺便装命令行工具 `hpcjobs`（见下面"命令行"）
+
+已经有 `config.yaml` 时再运行 `install.py` 就是**配置模式**：列出现有集群，可以从 `~/.ssh/config`
+加（可以顺便测试有没有 Slurm / SGE）、手动加 ssh 别名、启用 / 停用、删除集群，或者全部重新生成。
+只改 `config.yaml` 里相关的几行（保留注释，先备份）；服务已经装好的话会问要不要重启。
+`hpcjobs configure` 也是这个。
 
 `config.yaml` 是你自己的文件，不进 git（仓库里只有 `config.example.yaml`），所以以后
 拉更新不会和你的配置冲突。也可以手动把 `config.example.yaml` 复制成 `config.yaml` 再改。
@@ -555,6 +586,23 @@ job 列表最后一列 `dir` 是工作目录（分组的显示代表 job 的目�
 意思是在这个分区参与排序的排队 job 里排第几。数据来自 sprio；等依赖的、被 hold 的不算，backfill 仍可能让小 job 插队。
 `/fairshare` 用几行说明：你的 fairshare 和其他有排队 job 的用户比怎么样，用了自己份额的几倍，
 优先级主要由哪一项决定。只能看到自己 job 的集群（比如 bluebear）没有排位；SGE 没有这项。
+
+### 命令行（`hpcjobs`）
+在终端里看正在跑的 dashboard（只用标准库，Python ≥ 3.8）。用 `install.py` 装（在 `~/.local/bin` 放一个
+小启动脚本；Windows 上是 WindowsApps 里的 `hpcjobs.cmd`），或者在这个目录 `pip install .`（只装
+`hpcjobs.py`；dashboard 本身还是在这个目录跑，`install.py` 会把目录记在 `~/.config/hpcjobs/home`）。
+```bash
+hpcjobs                         # = hpcjobs show：精简总览，按终端宽度排版
+hpcjobs show -F                 # 全部：收起来的分区、所有 job 组、刚结束的
+hpcjobs show sulis gpulowpri    # 只看一个集群，还可以再指定 QoS 或分区
+hpcjobs status                  # 服务在不在跑、各集群连得上吗、上次刷新
+hpcjobs recommend               # 哪里有空闲而且额度没用满、被挂起的 job 和 release 命令、模型推荐交到哪
+                                # （--cpus 128 --time 48 --gpus 1 -c sulis）
+hpcjobs refresh [集群]          # 刷新全部或一个集群，刷完显示
+hpcjobs configure | restart | uninstall | web
+```
+数据来自 dashboard 的 `/api/jobs`（地址按 `config.yaml`；`--url` 或 `HPCJOBS_URL` 可以改）。
+接管道或设了 `NO_COLOR` 时不带颜色；`HPCJOBS_LANG=en|zh` 选语言。
 
 ### 调度系统（Slurm / SGE）
 

@@ -8,7 +8,7 @@
   :root{
     --bg:#0f1117; --panel:#161922; --panel2:#1b1f2a; --border:#2a2e3a; --text:#e6e8ee; --muted:#8b90a0;
     --accent:#5b8def; --row-hover:#1e2330; --child:#12151d;
-    --ok:#2ecc71; --warn:#f1c40f; --bad:#e74c3c; --held:#5dade2;
+    --ok:#2ecc71; --warn:#f1c40f; --bad:#e74c3c; --held:#5dade2; --gold:#e0a82e;
     /* 图表：分类色（色盲校验过，暗色背景）+ 别人 / 宕机的灰 */
     --c1:#3987e5; --c2:#d95926; --c3:#199e70; --c-other:#3a4052; --c-down:#4a5063; --c-idle:#2b3142; --c-grid:#232733;
   }
@@ -20,6 +20,22 @@
   .spacer{flex:1;}
   select,input[type=text],input[type=number]{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 9px;font-size:13px;}
   input[type=text]{width:220px;}
+  .dd{position:relative;}
+  .dd-btn{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:5px 26px 5px 9px;font-size:13px;color:var(--text);
+          position:relative;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .dd-btn::after{content:"▾";position:absolute;right:9px;color:var(--muted);}
+  .dd-panel{display:none;position:absolute;top:calc(100% + 4px);left:0;z-index:20;min-width:220px;max-height:70vh;overflow:auto;
+            background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:4px 0;box-shadow:0 8px 24px rgba(0,0,0,.4);}
+  .dd.open .dd-panel{display:block;}
+  .dd-row{display:flex;align-items:center;gap:8px;padding:4px 12px;font-size:13px;white-space:nowrap;}
+  .dd-row:hover{background:var(--row-hover);}
+  .dd-row input{margin:0;cursor:pointer;accent-color:var(--accent);}
+  .dd-row .pick{flex:1;cursor:pointer;}
+  .dd-row.sel .pick{color:var(--accent);font-weight:600;}
+  .dd-row.off .pick{color:var(--muted);text-decoration:line-through;}
+  .dd-row.grp{color:var(--muted);font-size:11px;padding-top:8px;}
+  .dd-row.sub{padding-left:22px;}
+  .dd-note{font-size:10.5px;color:var(--muted);padding:6px 12px 2px;border-top:1px solid var(--border);margin-top:4px;white-space:normal;}
   button{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 11px;font-size:13px;cursor:pointer;}
   button:hover{border-color:var(--accent);}
   button.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
@@ -122,6 +138,10 @@
   #progText{color:#9db8f5;}
   button:disabled{opacity:.6;cursor:default;}
   .card-h .at{margin-left:auto;font-weight:400;}
+  .card-h .cref{font-size:12px;line-height:1;padding:2px 6px;margin-left:2px;}
+  .card-h .cref.spin{opacity:.6;cursor:default;}
+  .card-h .cref.spin span{display:inline-block;animation:spin 1s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg);}}
 
   /* job 目录信息 */
   #jobs tr.detail td{padding:0 10px 5px;line-height:1.5;background:var(--child);white-space:normal;border-bottom:1px solid var(--border);}
@@ -197,11 +217,32 @@
   .viz .empty{padding:14px 0;}
   .viz .pies{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px 18px;margin:2px 0 4px;}
   .viz .pie{display:flex;gap:12px;align-items:center;min-width:0;}
+  .viz .morepies{margin:2px 0 6px;border:1px dashed transparent;border-radius:6px;}
+  .viz .pie{position:relative;cursor:grab;border-radius:6px;padding:2px;}
+  .viz .pie.dragging{opacity:.4;}
+  .viz .pie .pie-mv{position:absolute;top:0;right:0;display:none;font-size:11px;padding:0 6px;line-height:16px;}
+  .viz .pie:hover .pie-mv{display:block;}
+  .viz [data-drop].over{outline:1px dashed var(--accent);outline-offset:2px;background:rgba(91,141,239,.06);}
+  .viz .pies[data-drop]{min-height:24px;}
+  .viz .morepies .more-h{cursor:pointer;font-size:12px;color:var(--muted);padding:3px 0;user-select:none;}
+  .viz .morepies .more-h:hover{color:var(--text);}
+  .viz .morepies .tri{display:inline-block;font-size:9px;transition:transform .15s;}
+  .viz .morepies.open .tri{transform:rotate(90deg);}
   .viz .pie svg{flex:none;}
   .viz .pie .pt{min-width:0;font-size:12px;color:var(--muted);line-height:1.55;}
   .viz .pie .pt b{color:var(--text);font-size:13px;}
+  .viz .pie .pt .pn{font-size:14px;}
+  .viz .pie .pt .big{font-size:15px;font-weight:600;color:var(--text);}
+  .viz .pie .pt .sm{font-size:11px;}
+  .note{font-size:10.5px;color:var(--muted);margin-left:5px;font-weight:400;}
+  .gold{color:var(--gold) !important;}
+  .gold-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:9px;font-size:11px;font-weight:600;color:#1a1300;background:var(--gold);}
+  .full-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:9px;font-size:11px;color:var(--muted);border:1px solid var(--border);}
+  @keyframes goldPulse{50%{opacity:.35;}}
+  .viz .blink{animation:goldPulse 1.6s ease-in-out infinite;}
+  .viz .legend i.blink{animation:goldPulse 1.6s ease-in-out infinite;}
+  @media (prefers-reduced-motion: reduce){ .viz .blink, .viz .legend i.blink{animation:none;} }
   .viz .pie .pt .nr{color:var(--bad);} .viz .pie .pt .nh{color:var(--held);}
-  .viz .legend i.hatch{background:repeating-linear-gradient(45deg,var(--c-down) 0 2px,transparent 2px 4px);}
   .viz .small-multiples{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px 18px;}
   #vizTip{position:fixed;pointer-events:none;background:var(--panel2);border:1px solid var(--border);border-radius:6px;
     padding:6px 9px;font-size:12px;white-space:pre;z-index:50;display:none;box-shadow:0 2px 10px #0009;color:var(--text);}
@@ -228,8 +269,8 @@
 <header>
   <h1>HPC Job Dashboard</h1>
   <span class="muted" id="updated"></span>
-  <select id="clusterFilter"></select>
-  <select id="qosFilter"></select>
+  <div class="dd" id="clusterDD"></div>
+  <div class="dd" id="qosDD"></div>
   <select id="stateFilter">
     <option value="" data-i18n="f_all_states"></option>
     <option value="active" data-i18n="f_active"></option>
@@ -373,7 +414,9 @@ const I18N = {
     mine_summary: (r, p, dr, dq, h, nv) => `我的：<span class="n-r">${r}</span> 运行${dr ? `（<span class="dep-n" title="${esc(t("dep_tip_run"))}">+${dr}</span> 等依赖）` : ""} · <span class="n-pd">${p}</span> 排队${dq ? `（<span class="dep-n" title="${esc(t("dep_tip_queue"))}">+${dq}</span> 等依赖）` : ""}${h ? ` · <span class="n-held" title="${esc(t("held_tip"))}">${h}</span> 挂起` : ""}${nv ? ` · <span class="n-never" title="${esc(t("never_tip"))}">${nv}</span> 不会开始` : ""}`,
     dep_tip_run: "等依赖的 job，前置 job 正在跑：跑完就轮到它们（不算在排队）",
     dep_tip_queue: "等依赖的 job，前置 job（或者依赖链最前面的那个）还在排队：要等它排到、跑完才会开始（不算在排队）",
-    data_at: s => `${s} 的数据`,
+    dd_vis_tip: "勾掉 = 网页上不显示（照样刷新；写进 config.yaml）", dd_note: "左边的勾 = 显示 / 隐藏（写进 config.yaml）；点名字 = 只看它",
+    vis_err: e => `没能写进 config.yaml：${e}`,
+    data_at: s => `${s} 的数据`, refresh_one: c => `只刷新 ${c}`, refreshing_one: c => `正在刷新 ${c}…`,
     th_mine: "我的", th_all: "全集群",
     th_maxjobs_tip: "每人最多同时运行的 job 数 (MaxJobsPU)", th_maxsubmit_tip: "每人最多提交的 job 数 (MaxSubmitPU)",
     th_maxwall_tip: "单个 job 最长时间 (MaxWall)", th_maxtres_tip: "每人资源上限 (MaxTRESPU)", th_maxtres: "MaxTRES/人",
@@ -409,7 +452,11 @@ const I18N = {
       · 没挂到任何 QoS 下面的放在"其他分区"。想手动指定，在 config.yaml 这个集群下写 <code>qos_partitions: {bbgpu: [icelake-gpua100-shared]}</code>。<br>
       分区自己也可以带一个 QoS（比如 sulis 的 part_compute），它的限额对这个分区里所有 job 都生效，显示在分区那一行的"限额"里。
       QoS 下面每个分区的 我的 / 全集群 只算这个 QoS 的 job；排队时写了好几个分区的 job 每个分区都算一次。`,
-    th_limits: "限额", n_parts: n => `${n} 个分区`, other_parts: n => `其他分区（${n}）`,
+    th_limits: "限额", n_parts: n => `${n} 个分区`, more_pies: n => `更多（${n}）`,
+    more_pies_tip: "收起来的分区：从来没交过 job 的（现在的 job 和 waitlog 历史里都没有），和你拖进来的；点开看",
+    more_drop_hint: "把不想看的分区拖到这里", pie_drag_tip: "拖到“更多”里收起来 / 拖回上面显示（会写进 config.yaml）",
+    pie_to_fold: "收进“更多”（写进 config.yaml 的 fold_partitions）", pie_to_show: "放回上面显示（写进 config.yaml 的 show_partitions）",
+    pie_move_err: e => `没能写进 config.yaml：${e}`, other_parts: n => `其他分区（${n}）`,
     other_tip: "现在没有 job 的分区、config.yaml 里 hide_partitions 写了的分区、没见过你的 QoS 用的分区（AllowQos=ALL 的集群只按见过的组合挂）；数字是这个分区所有 QoS 合计",
     hidden_empty: "没有 job", hidden_config: "config 隐藏",
     part_qos_tip: "分区自己的 QoS：限额对这个分区里所有 job 生效",
@@ -471,7 +518,12 @@ const I18N = {
     ml_n_tip: "这个 QoS + 分区历史上开始过几批 job（一起交的算一批；少于 3 批的预测不可靠，排在后面）",
     view_details: "详细数据", view_charts: "图表",
     c_alloc: "在用", c_idle: "空闲", c_down: "宕机 / 维护", c_mine_use: "我在跑的占用", c_others_use: "别人在用",
-    c_pie_log: "（扇区按对数比例，好让很小的部分也看得见；实际数字见右边和悬停提示）", c_used_pct: "在用",
+    c_pie_log: "扇区按对数比例（很小的部分也看得见），实际数字见右边和悬停提示", c_used_pct: "在用",
+    c_free_use: "空着、我现在交就能用上（额度 − 我在跑的）", c_blocked: "空着、但我的额度不够用不上",
+    c_gpus: "GPU", c_no_gpus: "还没有 GPU 占用数据（刷新一次后显示）", hr_unlimited: "没有上限", hr_left: (n, u) => `还能再用 ${n} ${u}`, hr_full: "额度用满",
+    hr_full_u: (l, u) => `已用满上限 ${l} ${u}`, hr_queued_full_u: (l, u) => `加上排队的会超过上限 ${l} ${u}`, u_jobs: "个 job",
+    hr_line: (lab, r, w) => `${lab ? lab + "：" : ""}在跑 ${r} · 排队 ${w}`, hr_lt: (l, u) => `&lt; 上限 ${l} ${u}`, hr_ge: (l, u) => `≥ 上限 ${l} ${u}`,
+    hr_mine_part: "我在这里", hr_tip: "金色 = 在跑的 + 真正在排队的（不算挂起 / 等依赖）还没用满这个 QoS（或分区 QoS）的个人上限，现在多交 job 有机会马上用上空着的资源",
     c_use_line: (m, a, tot, unit) => `我占 ${m} · 在用 ${a} / ${tot} ${unit}`,
     c_pie_tip: (p, lab, v, tot, unit) => `${p}：${lab} ${v} / ${tot} ${unit}`,
     n_held: n => `${n} 挂起`, n_never: n => `${n} 不会开始`, n_dep: n => `${n} 等依赖`,
@@ -561,7 +613,9 @@ const I18N = {
     mine_summary: (r, p, dr, dq, h, nv) => `Mine: <span class="n-r">${r}</span> running${dr ? ` (<span class="dep-n" title="${esc(t("dep_tip_run"))}">+${dr}</span> waiting on deps)` : ""} · <span class="n-pd">${p}</span> pending${dq ? ` (<span class="dep-n" title="${esc(t("dep_tip_queue"))}">+${dq}</span> waiting on deps)` : ""}${h ? ` · <span class="n-held" title="${esc(t("held_tip"))}">${h}</span> held` : ""}${nv ? ` · <span class="n-never" title="${esc(t("never_tip"))}">${nv}</span> won't start` : ""}`,
     dep_tip_run: "Waiting on dependencies whose predecessor is running: they're next once it ends (not counted as queueing)",
     dep_tip_queue: "Waiting on dependencies whose predecessor (or the head of the chain) is still queued: they start only after it gets through the queue and ends (not counted as queueing)",
-    data_at: s => `data from ${s}`,
+    dd_vis_tip: "Untick = hide on the page (still refreshed; saved to config.yaml)", dd_note: "Tick = show / hide (saved to config.yaml); click a name = show only that",
+    vis_err: e => `Couldn't save to config.yaml: ${e}`,
+    data_at: s => `data from ${s}`, refresh_one: c => `Refresh ${c} only`, refreshing_one: c => `Refreshing ${c}…`,
     th_mine: "Mine", th_all: "Cluster",
     th_maxjobs_tip: "Max running jobs per user (MaxJobsPU)", th_maxsubmit_tip: "Max submitted jobs per user (MaxSubmitPU)",
     th_maxwall_tip: "Max wall time per job (MaxWall)", th_maxtres_tip: "Max resources per user (MaxTRESPU)", th_maxtres: "MaxTRES/user",
@@ -597,7 +651,11 @@ const I18N = {
       · partitions not under any QoS go to "Other partitions". To set it by hand, add <code>qos_partitions: {bbgpu: [icelake-gpua100-shared]}</code> to that cluster in config.yaml.<br>
       A partition can carry its own QoS (e.g. sulis' part_compute) whose limits apply to every job in it; it's shown in the partition row's "Limits".
       Mine / Cluster under a QoS only count that QoS's jobs; a pending job listing several partitions is counted in each.`,
-    th_limits: "Limits", n_parts: n => `${n} partitions`, other_parts: n => `Other partitions (${n})`,
+    th_limits: "Limits", n_parts: n => `${n} partitions`, more_pies: n => `More (${n})`,
+    more_pies_tip: "Folded partitions: ones you've never used (no job now or in the waitlog history) and ones you dragged here; click to show",
+    more_drop_hint: "drag partitions you don't care about here", pie_drag_tip: "Drag into “More” to fold / back up to show (saved to config.yaml)",
+    pie_to_fold: "Fold into “More” (saved as fold_partitions in config.yaml)", pie_to_show: "Show again (saved as show_partitions in config.yaml)",
+    pie_move_err: e => `Couldn't save to config.yaml: ${e}`, other_parts: n => `Other partitions (${n})`,
     other_tip: "Partitions with no jobs right now, partitions listed in hide_partitions in config.yaml, and partitions none of your QoS was seen using (on AllowQos=ALL clusters only seen combinations are linked); numbers are totals over all QoS",
     hidden_empty: "no jobs", hidden_config: "hidden in config",
     part_qos_tip: "The partition's own QoS: its limits apply to every job in this partition",
@@ -659,7 +717,12 @@ const I18N = {
     ml_n_tip: "Batches of jobs that started in this QoS + partition before (jobs submitted together = one batch; under 3 = unreliable, sorted last)",
     view_details: "Details", view_charts: "Charts",
     c_alloc: "allocated", c_idle: "idle", c_down: "down / drained", c_mine_use: "used by my running jobs", c_others_use: "used by others",
-    c_pie_log: "(slices are log-scaled so tiny shares stay visible; real numbers on the right and on hover)", c_used_pct: "in use",
+    c_pie_log: "slices are log-scaled so tiny shares stay visible; real numbers on the right and on hover", c_used_pct: "in use",
+    c_free_use: "idle, and I could use it now (my limit − my running)", c_blocked: "idle, but beyond my limit",
+    c_gpus: "GPUs", c_no_gpus: "no GPU usage data yet (shows after the next refresh)", hr_unlimited: "no limit", hr_left: (n, u) => `${n} ${u} left`, hr_full: "limit reached",
+    hr_full_u: (l, u) => `at limit ${l} ${u}`, hr_queued_full_u: (l, u) => `with queued jobs, over limit ${l} ${u}`, u_jobs: "jobs",
+    hr_line: (lab, r, w) => `${lab ? lab + ": " : ""}running ${r} · waiting ${w}`, hr_lt: (l, u) => `&lt; limit ${l} ${u}`, hr_ge: (l, u) => `≥ limit ${l} ${u}`,
+    hr_mine_part: "mine here", hr_tip: "Gold = running + genuinely queued (not held / on deps) is still under this QoS's (or partition QoS's) per-user limit, so submitting more could use idle resources right away",
     c_use_line: (m, a, tot, unit) => `mine ${m} · in use ${a} / ${tot} ${unit}`,
     c_pie_tip: (p, lab, v, tot, unit) => `${p}: ${lab} ${v} / ${tot} ${unit}`,
     n_held: n => `${n} held`, n_never: n => `${n} won't start`, n_dep: n => `${n} on deps`,
@@ -914,61 +977,100 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
   const myUse = {};
   for (const j of lastData.jobs || []){
     if (j.cluster !== c.name || !ACTIVE.has(j.state) || !j.partition) continue;
-    const u = myUse[j.partition] || (myUse[j.partition] = {cpus: 0, nodes: 0});
-    u.cpus += parseInt(j.cpus, 10) || 0; u.nodes += parseInt(j.nnodes, 10) || 0;
+    const u = myUse[j.partition] || (myUse[j.partition] = {cpu: 0, node: 0, gpu: 0});
+    u.cpu += jobRes(j, "cpu"); u.node += jobRes(j, "node"); u.gpu += jobRes(j, "gpu");
   }
   const names = Object.keys(parts);
   // 扇区按 log(1+x) 分角度：1000 多个节点里只占 1 个也看得见（实际数字在文字和提示里）
   const R = 30, SW = 11, SZ = 2 * (R + SW / 2) + 4, CC = 2 * Math.PI * R;
-  const donut = (name, n, unit, mine) => {
-    const others = Math.max(n.alloc - mine, 0), m = Math.min(mine, n.alloc);
-    const segs = [[m, "var(--ok)", t("c_mine_use")], [others, "var(--c1)", t("c_others_use")],
-                  [n.idle, "var(--c-idle)", t("c_idle")], [n.other || 0, "url(#hatchDown)", t("c_down")]].filter(x => x[0] > 0);
+  // free = 我现在交还能用上的（个人额度 − 我在跑的）：空闲里这一段金色闪烁，剩下的灰色 = 交了也用不上
+  const donut = (name, n, unit, mine, free) => {
+    const others = Math.max(n.alloc - mine, 0), m = Math.min(mine, n.alloc), gold = Math.min(n.idle, free);
+    // 从 12 点顺时针：我在跑的（绿）→ 空闲（一整段：灰色底上从头填金色 = 我还能用上的，剩下灰色 = 超出额度）
+    // → 别人在用（蓝）→ 宕机 / drain（红）
+    const segs = [[m, "var(--ok)", t("c_mine_use")], [n.idle, "var(--c-idle)", t("c_blocked"), "idle"],
+                  [others, "var(--c1)", t("c_others_use")], [n.other || 0, "var(--bad)", t("c_down")]].filter(x => x[0] > 0);
     const wsum = segs.reduce((a, x) => a + Math.log1p(x[0]), 0) || 1;
     const gap = segs.length > 1 ? 2 : 0, cxy = SZ / 2;
+    const arc = (len, off, col, tipS, cls) => `<circle${cls ? ` class="${cls}"` : ""} cx="${cxy}" cy="${cxy}" r="${R}" fill="none" stroke="${col}" stroke-width="${SW}"`
+      + ` stroke-dasharray="${Math.max(len, 1.5)} ${CC}" stroke-dashoffset="${-off}" transform="rotate(-90 ${cxy} ${cxy})"${tip(tipS)}/>`;
     let off = 0, arcs = "";
-    for (const [v, col, lab] of segs){
-      const len = Math.log1p(v) / wsum * CC;
-      arcs += `<circle cx="${cxy}" cy="${cxy}" r="${R}" fill="none" stroke="${col}" stroke-width="${SW}"`
-        + ` stroke-dasharray="${Math.max(len - gap, 1.5)} ${CC}" stroke-dashoffset="${-off}" transform="rotate(-90 ${cxy} ${cxy})"`
-        + `${tip(t("c_pie_tip", name, lab, v, n.total, unit))}/>`;
+    for (const [v, col, lab, kind] of segs){
+      const len = Math.log1p(v) / wsum * CC, L = Math.max(len - gap, 1.5);
+      if (kind === "idle"){
+        // 金色占这段多少也按对数（很少的可用也看得见），中间不留缝，像进度条往里填
+        const gl = gold > 0 ? L * Math.log1p(gold) / Math.log1p(v) : 0;
+        // 灰色底总是画（金色闪烁时透出来的是它），提示是超出额度的那部分；全部能用时提示同金色
+        arcs += arc(L, off, col, gold < v ? t("c_pie_tip", name, t("c_blocked"), v - gold, n.total, unit)
+                                          : t("c_pie_tip", name, t("c_free_use"), gold, n.total, unit));
+        if (gl) arcs += arc(gl, off, "var(--gold)", t("c_pie_tip", name, t("c_free_use"), gold, n.total, unit), "blink");
+      } else arcs += arc(L, off, col, t("c_pie_tip", name, lab, v, n.total, unit));
       off += len;
     }
     const pct = n.total ? Math.round(n.alloc / n.total * 100) : 0;
-    return svg(SZ, SZ, `<defs><pattern id="hatchDown" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">`
-      + `<rect width="4" height="4" fill="var(--c-idle)"/><rect width="2" height="4" fill="var(--c-down)"/></pattern></defs>` + arcs
-      + `<text x="${cxy}" y="${cxy + 2}" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:600">${pct}%</text>`
+    return svg(SZ, SZ, arcs
+      + `<text x="${cxy}" y="${cxy + 3}" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:600">${pct}%</text>`
       + `<text x="${cxy}" y="${cxy + 15}" text-anchor="middle" style="font-size:10px">${esc(t("c_used_pct"))}</text>`);
   };
-  let anyPie = false;
+  // 显示还是收进"更多"：config 里 show_partitions / fold_partitions 写了就按写的（网页上拖动会写进去），
+  // 否则交过 job（现在的 + waitlog 历史）的显示，从来没交过的收起来；一个都没交过的集群全部显示
+  const used = new Set(c.used_partitions || []), pinShow = new Set(c.show_partitions || []), pinFold = new Set(c.fold_partitions || []);
+  const shownOf = nm => pinShow.has(nm) ? true : pinFold.has(nm) ? false : (!used.size || used.has(nm));
+  let anyPie = false, anyGold = false;
   const tiles = names.map(name => {
-    const p = (ov.partitions || {})[name] || {}, a = parts[name], mu = myUse[name] || {cpus: 0, nodes: 0};
-    // 有 CPU 数就按 CPU（共享节点上我的 job 只占一部分），否则按节点
-    const u = p.cpus && p.cpus.idle !== undefined ? [p.cpus, t("c_cpus"), mu.cpus]
-      : p.nodes && p.nodes.idle !== undefined ? [p.nodes, t("c_nodes"), mu.nodes] : null;
+    const p = (ov.partitions || {})[name] || {}, a = parts[name], mu = myUse[name] || {cpu: 0, node: 0, gpu: 0};
+    // GPU 分区按卡数；否则有 CPU 数就按 CPU（共享节点上我的 job 只占一部分），再不行按节点。
+    // 还没有 GPU 占用数据（旧缓存 / sinfo 拿不到）时，分区在 GPU 池里或我在这里的 job 要 GPU，也按 GPU 算，饼图先空着
+    const gpuPart = (p.gpus && p.gpus.total) || (c.backlog && c.backlog.ok && (c.backlog.pools || []).some(pl => pl.partitions.includes(name)))
+      || (lastData.jobs || []).some(j => j.cluster === c.name && (j.partition || "").split(",").includes(name) && jobGpus(j) > 0);
+    const [n, unit, unitLabel] = p.gpus && p.gpus.total ? [p.gpus, "gpu", t("c_gpus")]
+      : gpuPart ? [null, "gpu", t("c_gpus")]
+      : p.cpus && p.cpus.idle !== undefined ? [p.cpus, "cpu", t("c_cpus")]
+      : p.nodes && p.nodes.idle !== undefined ? [p.nodes, "node", t("c_nodes")] : [null, "cpu", t("c_cpus")];
+    // 能交到这个分区的 QoS 里挑额度最宽的（同样宽的挑我在用的）
+    const cands = ov.groups.filter(g => g.children.some(ch => ch.name === name && !ch.hidden)).map(g => headroom(c, g.qos, name, unit));
+    const h = cands.sort((x, y) => (y.gold - x.gold) || (y.free - x.free) || (y.nMine - x.nMine))[0];
     const pd = a.p - a.d - a.h - a.nv;
-    const mineLine = `${t("c_mine", `<span class="n-r">${a.r}</span>`, `<span class="${pd ? "n-pd" : ""}">${pd}</span>`)}`
+    const jobLine = `${t("c_mine", `<span class="n-r">${a.r}</span>`, `<span class="${pd ? "n-pd" : ""}">${pd}</span>`)}`
       + (a.d ? ` · <span class="dep-n">${esc(t("n_dep", a.d))}</span>` : "") + stuckTags(a.h, a.nv).replace(/ <span/g, " · <span");
     const bits = [];
     if (p.all_pending !== undefined && p.all_pending !== null && !c.load_private) bits.push(t("c_queued", p.all_pending));
     if (a.ml) bits.push(t("c_wait", fmtH(a.ml.wait[1])));
-    let pie, useLine = "";
-    if (u){
+    let pie, useLine = "", hrLine = "", tag = "";
+    if (h){
+      anyGold = anyGold || h.gold;
+      tag = `<span class="${h.gold ? "gold-tag" : "full-tag"}" title="${esc(t("hr_tip"))}">${esc(h.label)}</span><span class="note${h.gold ? " gold" : ""}">${esc(hrNote(h, unitLabel))}</span>`;
+      hrLine = `<div>${t("hr_line", h.unlimited ? esc(t("hr_mine_part")) : "", `<span class="big n-r">${h.run}</span>`, `<span class="big ${h.wait ? "n-pd" : ""}">${h.wait}</span>`)}`
+        + (h.unlimited ? ` ${esc(unitLabel)}` : ` <span class="${h.gold ? "gold" : ""}">${(h.run + h.wait < h.lim ? t("hr_lt", `<span class="big${h.gold ? " gold" : ""}">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))) : t("hr_ge", `<span class="big">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))))}</span>`) + `</div>`;
+    }
+    if (n){
       anyPie = true;
-      const [n, unit, mine] = u;
-      pie = donut(name, n, unit, mine);
-      useLine = `<div>${esc(t("c_use_line", Math.min(mine, n.alloc), n.alloc, n.total, unit))}${n.other ? ` · ${esc(t("c_down"))} ${n.other}` : ""}</div>`;
+      const mine = mu[unit];
+      pie = donut(name, n, unitLabel, mine, h ? h.free : 0);
+      useLine = `<div class="sm">${esc(t("c_use_line", Math.min(mine, n.alloc), n.alloc, n.total, unitLabel))}${n.other ? ` · <span class="n-never">${esc(t("c_down"))} ${n.other}</span>` : ""}</div>`;
     } else {
       pie = svg(SZ, SZ, `<circle cx="${SZ / 2}" cy="${SZ / 2}" r="${R}" fill="none" stroke="var(--c-idle)" stroke-width="${SW}" stroke-dasharray="4 3"`
         + `${tip(t("c_no_nodes"))}/>`);
-      useLine = `<div>${esc(t("c_no_nodes"))}${p.nodes && p.nodes.total ? ` · ${p.nodes.total} ${t("c_nodes")}` : ""}</div>`;
+      useLine = `<div class="sm">${esc(t(gpuPart ? "c_no_gpus" : "c_no_nodes"))}${p.nodes && p.nodes.total ? ` · ${p.nodes.total} ${t("c_nodes")}` : ""}</div>`;
     }
-    return `<div class="pie">${pie}<div class="pt"><b>${esc(name)}</b><div>${mineLine}</div>${useLine}${bits.length ? `<div>${esc(bits.join(" · "))}</div>` : ""}</div></div>`;
+    const pkey = c.name + "|" + name, folded = !shownOf(name);
+    return `<div class="pie" draggable="true" data-pie="${esc(pkey)}">`
+      + `<button class="pie-mv" data-pie-move="${esc(pkey)}" data-to="${folded ? "show" : "fold"}" title="${esc(t(folded ? "pie_to_show" : "pie_to_fold"))}">${folded ? "↑" : "↓"}</button>`
+      + `${pie}<div class="pt"><div><b class="pn">${esc(name)}</b>${tag}</div>${hrLine}<div class="sm">${jobLine}</div>${useLine}`
+      + `${bits.length ? `<div class="sm">${esc(bits.join(" · "))}</div>` : ""}</div></div>`;
   });
-  let out = names.length ? `<div class="pies">${tiles.join("")}</div>`
-      + (anyPie ? legend([["", "background:var(--ok)", t("c_mine_use")], ["", "background:var(--c1)", t("c_others_use")],
-                          ["", "background:var(--c-idle);outline:1px solid var(--border)", t("c_idle")], ["hatch", "", t("c_down")]])
-        + `<div class="muted" style="margin:-4px 0 4px">${esc(t("c_pie_log"))}</div>` : "")
+  const isUsed = names.map(shownOf);
+  const moreKey = c.name + "|\u0002pies", moreOpen = treeIsOpen(moreKey, false), nMore = isUsed.filter(x => !x).length;
+  // "更多"一直在（哪怕是空的），好让人把饼图拖进来
+  const moreHtml = names.length < 2 && !nMore ? "" : `<div class="morepies ${moreOpen ? "open" : ""}" data-drop="fold" data-cluster="${esc(c.name)}">`
+    + `<div class="more-h" data-tree="${esc(moreKey)}" title="${esc(t("more_pies_tip") + "\n" + t("pie_drag_tip"))}">`
+    + `<span class="tri">▶</span> ${esc(t("more_pies", nMore))}<span class="note">${esc(nMore ? names.filter((_, i) => !isUsed[i]).join(", ") : t("more_drop_hint"))}</span></div>`
+    + (moreOpen && nMore ? `<div class="pies">${tiles.filter((_, i) => !isUsed[i]).join("")}</div>` : "") + `</div>`;
+  let out = names.length ? `<div class="pies" data-drop="show" data-cluster="${esc(c.name)}">${tiles.filter((_, i) => isUsed[i]).join("")}</div>` + moreHtml
+      + (anyPie ? legend([["", "background:var(--ok)", t("c_mine_use")], ["blink", "background:var(--gold)", t("c_free_use")],
+                          ["", "background:var(--c-idle);outline:1px solid var(--border)", t("c_blocked")],
+                          ["", "background:var(--c1)", t("c_others_use")], ["", "background:var(--bad)", t("c_down")]])
+        + `<div class="note" style="margin:-4px 0 4px 0">${esc(t("c_pie_log"))}</div>` : "")
     : `<div class="empty">${t("no_qos")}</div>`;
   // 排位：一条“队伍”（最前面绿色 = 我在跑的，后面是排队的，蓝线 = 我的）+ 别人优先级的直方图（我的优先级在哪）
   const load = pn => ((rankBy[pn] || {}).n || 0) + (runBy[pn] || 0);
@@ -1478,6 +1580,78 @@ const depTag = (d, side) => d ? ` <span class="dep-n" title="${esc(t(side === "r
 // 挂起（蓝）/ 不会开始（红）：从排队数里拿出来单独显示
 const stuckTags = (h, nv) => (h ? ` <span class="n-held" title="${esc(t("held_tip"))}">${esc(t("n_held", h))}</span>` : "")
   + (nv ? ` <span class="n-never" title="${esc(t("never_tip"))}">${esc(t("n_never", nv))}</span>` : "");
+// ---- 个人额度（QoS / 分区 QoS 的 MaxTRESPU、MaxJobsPU）还剩多少 ----
+// 'cpu=1344,mem=6T,gres/gpu=2,node=100' -> {cpu: 1344, gpu: 2, node: 100}
+const parseTres = s => {
+  const o = {};
+  for (const kv of String(s || "").split(",")){
+    const m = /^(cpu|node|gres\/gpu(?::[\w.-]+)?)=(\d+)$/.exec(kv.trim());
+    if (m){ const k = m[1].startsWith("gres") ? "gpu" : m[1]; o[k] = Math.min(o[k] ?? Infinity, +m[2]); }
+  }
+  return o;
+};
+// GPU 卡数：后端算好的 gpus；旧缓存里没有这个字段时从 tres（每节点要的，如 gres/gpu:a100:1）× 节点数自己算
+const tresGpus = s => {
+  for (const seg of String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").split(",")){
+    const m = /gpu[:=](?:[a-z][\w.-]*[:=])?(\d+)/.exec(seg);
+    if (m) return +m[1];
+  }
+  return 0;
+};
+const jobGpus = j => j.gpus !== undefined && j.gpus !== null ? +j.gpus || 0 : tresGpus(j.tres) * (parseInt(j.nnodes, 10) || 1);
+// 一个 job 占多少（unit = cpu / gpu / node）；排队中的 array 合并记录按 task 数乘
+const jobRes = (j, unit) => (unit === "gpu" ? jobGpus(j) : unit === "node" ? (parseInt(j.nnodes, 10) || 1) : (parseInt(j.cpus, 10) || 0))
+  * (ACTIVE.has(j.state) ? 1 : nT(j));
+const jobCnt = j => ACTIVE.has(j.state) ? 1 : nT(j);
+// 按 qname 这个 QoS 往 pname 分区（null = 不看分区）交 job：在跑的 + 真正排队的（不算挂起 / 不会开始 / 等依赖）
+// 离个人上限还有多远。上限可能有好几个（资源 MaxTRESPU、节点数、MaxJobsPU；QoS 的和分区 QoS 的），
+// 短板效应：显示"在跑 + 排队"占上限比例最高的那个；全部都没到才算 gold。
+// 返回 {label, unlimited, run, wait, lim, ukey(unit / node / job), free(饼图单位，还能马上用上多少), gold, nMine}
+function headroom(c, qname, pname, unit){
+  const q = (c.qos || []).find(x => x.name === qname) || {};
+  const p = pname ? (((c.overview || {}).partitions || {})[pname] || {}) : {};
+  const mine = (lastData.jobs || []).filter(j => j.cluster === c.name && (ACTIVE.has(j.state) || queueing(j)));
+  const inPart = j => (j.partition || "").split(",").includes(pname);
+  const sum = (js, f) => js.reduce((a, j) => a + f(j), 0);
+  const cons = [];
+  const add = (label, lims, js) => {
+    const run = js.filter(j => ACTIVE.has(j.state)), wait = js.filter(j => !ACTIVE.has(j.state));
+    const res = sum(js, j => jobRes(j, unit));
+    for (const ukey of [unit, ...["cpu", "gpu", "node", "job"].filter(k => k !== unit)]){
+      const lim = lims[ukey];
+      if (!lim) continue;
+      const f = ukey === "job" ? jobCnt : j => jobRes(j, ukey);
+      const k = {label, ukey, lim, run: sum(run, f), wait: sum(wait, f)};
+      // 换算成饼图单位：这一项还剩多少 × 我这些 job 里每 1 单位这一项对应多少饼图单位（我没有 job 用这一项就没法换算，不限制）
+      const tot = sum(js, f);
+      k.free = Math.max(lim - k.run, 0) * (ukey === unit ? 1 : tot ? res / tot : Infinity);
+      cons.push(k);
+    }
+  };
+  const qjobs = mine.filter(j => j.qos === qname);
+  const lims = x => ({...parseTres(x.max_tres_pu), job: parseInt(x.max_jobs_pu, 10) || 0});
+  add(`${c.qos_label || "QoS"} ${qname}`, lims(q), qjobs);
+  if (pname && p.part_qos_limits) add(p.part_qos, lims(p.part_qos_limits), mine.filter(inPart));
+  const here = pname ? qjobs.filter(inPart) : qjobs;
+  if (!cons.length){
+    return {label: `${c.qos_label || "QoS"} ${qname}`, unlimited: true, ukey: unit,
+            run: sum(here.filter(j => ACTIVE.has(j.state)), j => jobRes(j, unit)),
+            wait: sum(here.filter(j => !ACTIVE.has(j.state)), j => jobRes(j, unit)),
+            lim: Infinity, free: Infinity, gold: true, nMine: here.length};
+  }
+  // 短板：占比最高的；一样高时先取饼图单位，再 job 数，再节点数（比较直观）
+  const prio = k => k.ukey === unit ? 3 : k.ukey === "job" ? 2 : k.ukey === "node" ? 1 : 0;
+  const frac = k => (k.run + k.wait) / k.lim;
+  const b = cons.reduce((x, y) => (frac(y) > frac(x) || (frac(y) === frac(x) && prio(y) > prio(x)) ? y : x));
+  return {...b, unlimited: false, free: Math.min(...cons.map(k => k.free)),
+          gold: cons.every(k => k.run + k.wait < k.lim), nMine: qjobs.length};
+}
+const ukeyLabel = (h, unitLabel) => ({job: t("u_jobs"), node: t("c_nodes"), cpu: t("c_cpus"), gpu: t("c_gpus")})[h.ukey] || unitLabel;
+// 金色 QoS 名旁边的小备注
+function hrNote(h, unitLabel){
+  if (h.gold) return h.unlimited ? t("hr_unlimited") : t("hr_left", h.lim - h.run - h.wait, ukeyLabel(h, unitLabel));
+  return h.run >= h.lim ? t("hr_full_u", h.lim, ukeyLabel(h, unitLabel)) : t("hr_queued_full_u", h.lim, ukeyLabel(h, unitLabel));
+}
 const pairCell = (r, m) => {
   const pd = r[m + "_pending"], dep = r[m + "_dep"] || 0, depRun = r[m + "_dep_run"] || 0;
   const h = r[m + "_held"] || 0, nv = r[m + "_never"] || 0;
@@ -1603,9 +1777,12 @@ function overviewCard(c){
     const open = shown.length && treeIsOpen(key, !idle || ov.groups.length === 1);
     const tags = (q.configured ? `<span class="tag cfg">config</span>` : "")
       + (subfull ? `<span class="tag subfull">${t("sub_full")}</span>` : full ? `<span class="tag full">${t("run_full")}</span>` : "");
+    // 个人额度还没用满（或没有上限）：QoS 名标金色 + 小备注；有 GPU 上限的按 GPU 算
+    const hUnit = parseTres(q.max_tres_pu).gpu !== undefined ? "gpu" : "cpu", hq = headroom(c, q.name, null, hUnit);
+    const hrHtml = `<span class="note${hq.gold ? " gold" : ""}" title="${esc(t("hr_tip"))}">${esc(hrNote(hq, t(hUnit === "gpu" ? "c_gpus" : "c_cpus")))}</span>`;
     rows.push(`<tr class="lvl0 ${open ? "open" : ""} ${filters.qos === key ? "sel" : ""} ${subfull ? "subfull" : full ? "full" : ""} ${idle ? "idle" : ""}" data-qos="${esc(key)}">
       <td class="tog" ${shown.length ? `data-tree="${esc(key)}" title="${esc(t("n_parts", shown.length))}"` : ""}>${shown.length ? `<span class="tri">▶</span>` : ""}</td>
-      <td class="qname">${esc(q.name)}${tags}${q.note ? `<span class="note">${esc(q.note)}</span>` : ""}${!open && shown.length ? `<span class="count">${esc(shown.map(x => x.name).join(", "))}</span>` : ""}</td>
+      <td class="qname"><span class="${hq.gold ? "gold" : ""}">${esc(q.name)}</span>${hrHtml}${tags}${q.note ? `<span class="note">${esc(q.note)}</span>` : ""}${!open && shown.length ? `<span class="count">${esc(shown.map(x => x.name).join(", "))}</span>` : ""}</td>
       <td class="mine">${pairCell(q, "mine")}</td>
       ${col.rank ? "<td></td>" : ""}
       ${allCell(q)}
@@ -1639,9 +1816,13 @@ function overviewCard(c){
       + `</tbody></table></details>`;
   }
   foot = fairshareLine(c) + foot;
-  const blAt = bl && bl.fetched_at ? ` · ${t("bl_title")} ${localTime(bl.fetched_at)}` : "";
+  // 积压一般和作业数据同一次拿到（同一时间就不重复显示）；5 分钟内再刷新会沿用上次的积压，这时才单独标出时间
+  const blAt = bl && bl.fetched_at && c.at && Math.abs(new Date(bl.fetched_at) - new Date(c.at)) > 60e3
+    ? ` · ${t("bl_title")} ${localTime(bl.fetched_at)}` : "";
+  const spinning = ((lastProgress || {}).refreshing || []).includes(c.name);
+  const refBtn = `<button class="cref${spinning ? " spin" : ""}" data-refresh="${esc(c.name)}" title="${esc(t(spinning ? "refreshing_one" : "refresh_one", c.name))}"><span>↻</span></button>`;
   return `<div class="card">
-    <div class="card-h">${dot}${esc(c.name)}${authTag}<span class="muted">${t("mine_summary", mr, mp, mdr, md - mdr, mh, mnv)}</span><span class="muted at">${c.ok ? t("data_at", localTime(c.at)) + blAt : ""}</span></div>
+    <div class="card-h">${dot}${esc(c.name)}${authTag}<span class="muted">${t("mine_summary", mr, mp, mdr, md - mdr, mh, mnv)}</span><span class="muted at">${c.ok ? t("data_at", localTime(c.at)) + blAt : ""}</span>${refBtn}</div>
     ${errHtml}
     ${ov.part_info || !parts.length ? "" : `<div class="stale-note" style="color:var(--muted)">${esc(t("part_no_info", c))}</div>`}
     ${isChart("ov") && vizOk ? cardChart(c, ov, rankBy, fsParts, runBy) : `<table class="qos">
@@ -1655,18 +1836,60 @@ function overviewCard(c){
     </table>`}${foot}</div>`;
 }
 
+// 顶上的集群 / QoS 下拉框：每行左边勾选框 = 显示 / 隐藏（写进 config.yaml），点名字 = 筛选只看它
+let ddOpen = "";
 function renderFilters(){
-  const csel = document.getElementById("clusterFilter");
-  const qsel = document.getElementById("qosFilter");
-  const clusters = ((lastData && lastData.clusters) || []).map(c => c.name);
-  csel.innerHTML = `<option value="">${t("all_clusters")}</option>` + clusters.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
-  const qopts = [];
-  for (const c of (lastData && lastData.clusters) || []) for (const q of c.qos || []) qopts.push(c.name + "|" + q.name);
-  if (filters.qos && !qopts.includes(filters.qos)) qopts.push(filters.qos);
-  qsel.innerHTML = `<option value="">${t("all_qos")}</option>` + qopts.map(v => `<option value="${esc(v)}">${esc(v.replace("|", " / "))}</option>`).join("");
-  csel.value = filters.cluster; qsel.value = filters.qos;
+  const all = fullData ? fullData.clusters || [] : [];
+  const row = (cls, check, pick, label, title) => `<div class="dd-row ${cls}">${check}<span class="pick" ${pick}${title ? ` title="${esc(title)}"` : ""}>${label}</span></div>`;
+  const box = (attr, on, dis) => `<input type="checkbox" ${attr} ${on ? "checked" : ""} ${dis ? "disabled" : ""} title="${esc(t("dd_vis_tip"))}">`;
+  const cdd = document.getElementById("clusterDD"), qdd = document.getElementById("qosDD");
+  cdd.innerHTML = `<button class="dd-btn" data-dd="clusterDD">${esc(filters.cluster || t("all_clusters"))}</button><div class="dd-panel">`
+    + row(filters.cluster ? "" : "sel", `<input type="checkbox" style="visibility:hidden">`, `data-pick="cluster" data-v=""`, esc(t("all_clusters")))
+    + all.map(c => row(`${filters.cluster === c.name ? "sel" : ""} ${c.visible === false ? "off" : ""}`,
+                       box(`data-vis-cluster="${esc(c.name)}"`, c.visible !== false), `data-pick="cluster" data-v="${esc(c.name)}"`, esc(c.name))).join("")
+    + `<div class="dd-note">${esc(t("dd_note"))}</div></div>`;
+  let qrows = row(filters.qos ? "" : "sel", `<input type="checkbox" style="visibility:hidden">`, `data-pick="qos" data-v=""`, esc(t("all_qos")));
+  for (const c of all){
+    if (!(c.qos || []).length) continue;
+    qrows += `<div class="dd-row grp">${esc(c.name)}</div>`;
+    for (const q of c.qos){
+      const v = c.name + "|" + q.name, on = !(c.hidden_qos || []).includes(q.name);
+      qrows += row(`sub ${filters.qos === v ? "sel" : ""} ${on && c.visible !== false ? "" : "off"}`,
+                   box(`data-vis-qos="${esc(v)}"`, on, c.visible === false), `data-pick="qos" data-v="${esc(v)}"`, esc(q.name));
+    }
+  }
+  qdd.innerHTML = `<button class="dd-btn" data-dd="qosDD">${esc(filters.qos ? filters.qos.replace("|", " / ") : t("all_qos"))}</button>`
+    + `<div class="dd-panel">${qrows}<div class="dd-note">${esc(t("dd_note"))}</div></div>`;
+  for (const d of [cdd, qdd]) d.classList.toggle("open", ddOpen === d.id);
   document.getElementById("stateFilter").value = filters.state;
 }
+document.addEventListener("click", e => {
+  const btn = e.target.closest && e.target.closest("[data-dd]");
+  if (btn){ ddOpen = ddOpen === btn.dataset.dd ? "" : btn.dataset.dd; renderFilters(); return; }
+  const pick = e.target.closest && e.target.closest(".dd [data-pick]");
+  if (pick){ ddOpen = ""; setFilter(pick.dataset.pick, pick.dataset.v); return; }
+  if (ddOpen && !(e.target.closest && e.target.closest(".dd"))){ ddOpen = ""; renderFilters(); }
+});
+document.addEventListener("change", async e => {
+  const el = e.target;
+  if (!el.matches || !el.matches("[data-vis-cluster], [data-vis-qos]")) return;
+  const [cluster, qos] = el.dataset.visCluster !== undefined ? [el.dataset.visCluster, undefined] : el.dataset.visQos.split("|");
+  // 先在本地改掉马上重画，再写 config.yaml
+  const c = (fullData.clusters || []).find(x => x.name === cluster);
+  if (c){
+    if (qos === undefined) c.visible = el.checked;
+    else c.hidden_qos = (c.hidden_qos || []).filter(x => x !== qos).concat(el.checked ? [] : [qos]);
+  }
+  if (!el.checked && (filters.cluster === cluster || (filters.qos || "").startsWith(cluster + "|") && (qos === undefined || filters.qos === cluster + "|" + qos)))
+    { filters.cluster = filters.cluster === cluster ? "" : filters.cluster; filters.qos = ""; savePref("filters", {...filters, search: ""}); }
+  applyVisibility(); render();
+  try{
+    const r = await (await fetch("api/visibility", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                    body: JSON.stringify({cluster, qos, visible: el.checked})})).json();
+    if (!r.ok) toast(t("vis_err", tr(r.error) || "?"));
+  }catch(err){ toast(t("vis_err", String(err))); }
+  kick();
+});
 
 // 常见的"不会开始"原因的说明（其他的只显示原因码）
 const NEVER_TIP = {DependencyNeverSatisfied: "nr_dep", PartitionTimeLimit: "nr_time", PartitionNodeLimit: "nr_nodes",
@@ -1743,7 +1966,7 @@ function setFilter(k, v){ filters[k] = v; savePref("filters", {...filters, searc
 document.getElementById("ovGrid").addEventListener("click", e => {
   const tog = e.target.closest("[data-tree]");
   if (tog){
-    const k = tog.dataset.tree, row = tog.closest("tr");
+    const k = tog.dataset.tree, row = tog.closest("tr, .morepies");
     treeOpen[k] = !row.classList.contains("open");
     savePref("treeOpen", treeOpen); renderOverview(); return;
   }
@@ -2091,8 +2314,6 @@ document.getElementById("jobsBody").addEventListener("click", e => {
     savePref("expanded", [...expanded]); renderJobs();
   }
 });
-document.getElementById("clusterFilter").addEventListener("change", e => setFilter("cluster", e.target.value));
-document.getElementById("qosFilter").addEventListener("change", e => setFilter("qos", e.target.value));
 document.getElementById("stateFilter").addEventListener("change", e => setFilter("state", e.target.value));
 document.getElementById("searchBox").addEventListener("input", e => { filters.search = e.target.value.trim(); renderJobs(); });
 document.getElementById("expandAll").addEventListener("click", () => {
@@ -2104,6 +2325,56 @@ document.getElementById("refreshBtn").addEventListener("click", async () => {
   const btn = document.getElementById("refreshBtn");
   btn.disabled = true; btn.textContent = t("queued_btn");
   try{ await fetch("api/refresh", {method: "POST"}); }catch(e){}
+  kick();
+});
+// 分区饼图：拖进"更多"收起来 / 拖回上面显示，或者点卡片右上角的小按钮；写进 config.yaml
+async function movePie(key, group){
+  const i = key.indexOf("|"), cluster = key.slice(0, i), partition = key.slice(i + 1);
+  try{
+    const r = await (await fetch("api/pie_group", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                   body: JSON.stringify({cluster, partition, group})})).json();
+    if (!r.ok) toast(t("pie_move_err", tr(r.error) || "?"));
+  }catch(err){ toast(t("pie_move_err", String(err))); }
+  kick();
+}
+const ovEl = document.getElementById("ovGrid");
+ovEl.addEventListener("dragstart", e => {
+  const p = e.target.closest && e.target.closest("[data-pie]");
+  if (!p) return;
+  e.dataTransfer.setData("text/plain", p.dataset.pie);
+  e.dataTransfer.effectAllowed = "move";
+  p.classList.add("dragging");
+});
+ovEl.addEventListener("dragend", e => { document.querySelectorAll(".pie.dragging, [data-drop].over").forEach(x => x.classList.remove("dragging", "over")); });
+ovEl.addEventListener("dragover", e => {
+  const z = e.target.closest && e.target.closest("[data-drop]");
+  if (!z) return;
+  e.preventDefault();
+  document.querySelectorAll("[data-drop].over").forEach(x => x !== z && x.classList.remove("over"));
+  z.classList.add("over");
+});
+ovEl.addEventListener("drop", e => {
+  const z = e.target.closest && e.target.closest("[data-drop]");
+  const key = e.dataTransfer.getData("text/plain");
+  document.querySelectorAll("[data-drop].over").forEach(x => x.classList.remove("over"));
+  if (!z || !key) return;
+  e.preventDefault();
+  if (key.split("|")[0] !== z.dataset.cluster) return;  // 只能在同一个集群里拖
+  movePie(key, z.dataset.drop);
+});
+ovEl.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("[data-pie-move]");
+  if (!b) return;
+  e.stopPropagation();
+  movePie(b.dataset.pieMove, b.dataset.to);
+}, true);
+// 只刷新一个集群
+document.addEventListener("click", async e => {
+  const b = e.target.closest ? e.target.closest("[data-refresh]") : null;
+  if (!b || b.classList.contains("spin")) return;
+  e.stopPropagation();
+  b.classList.add("spin");
+  try{ await fetch("api/refresh", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({cluster: b.dataset.refresh})}); }catch(err){}
   kick();
 });
 document.getElementById("langBtn").addEventListener("click", () => {
@@ -2134,11 +2405,34 @@ function renderProgress(pr){
   const btn = document.getElementById("refreshBtn");
   btn.disabled = pr.refresh_queued;
   btn.textContent = pr.refresh_queued ? t("refreshing") : t("refresh");
+  // 卡片右上角的单个集群刷新按钮：还在等刷新的转圈
+  for (const b of document.querySelectorAll("[data-refresh]")){
+    const on = (pr.refreshing || []).includes(b.dataset.refresh);
+    b.classList.toggle("spin", on);
+    b.title = t(on ? "refreshing_one" : "refresh_one", b.dataset.refresh);
+  }
 }
 
+// 隐藏的集群 / QoS（config.yaml 的 visible: false / hidden_qos）：从页面用的数据里拿掉，下拉框仍然列出全部
+let fullData = null;
+function applyVisibility(){
+  const d = fullData, hideC = new Set(), hideQ = new Set();
+  for (const c of d.clusters || []){
+    if (c.visible === false) hideC.add(c.name);
+    for (const q of c.hidden_qos || []) hideQ.add(c.name + "|" + q);
+  }
+  const clusters = (d.clusters || []).filter(c => !hideC.has(c.name)).map(c => !(c.hidden_qos || []).length ? c : {
+    ...c, qos: (c.qos || []).filter(q => !hideQ.has(c.name + "|" + q.name)),
+    overview: c.overview && {...c.overview, groups: (c.overview.groups || []).filter(g => !hideQ.has(c.name + "|" + g.qos))},
+  });
+  lastData = {...d, clusters,
+              jobs: (d.jobs || []).filter(j => !hideC.has(j.cluster) && !hideQ.has(j.cluster + "|" + j.qos)),
+              alerts: (d.alerts || []).filter(a => !a.cluster || !hideC.has(a.cluster))};
+}
 async function loadJobs(){
   const res = await fetch("api/jobs");
-  lastData = await res.json();
+  fullData = await res.json();
+  applyVisibility();
   version = lastData.version;
   render();
   // 刷新之后 jobs.csv 变了，重新拉一次历史

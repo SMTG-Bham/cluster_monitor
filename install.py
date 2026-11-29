@@ -3,8 +3,9 @@
 HPC Job Dashboard 交互式安装 / Interactive installer
 ====================================================
     python3 install.py              # 交互式：选 python、生成 config.yaml、（可选）装成开机自启的服务
+    （已经有 config.yaml 时再运行 install.py = 配置模式：从 ~/.ssh/config 加集群、手动加、停用、删除）
     python3 install.py --restart    # 改了代码或 config.yaml 之后重启服务
-    python3 install.py --uninstall  # 停止并删除服务
+    python3 install.py --uninstall  # 停止并删除服务（和 install.py 装的 hpcjobs 命令）
 
 只用标准库，任何 python3 都能跑（Windows 上用 python install.py）。生成 config.yaml 时以
 config.example.yaml 为模板（保留注释），集群列表可以从 ~/.ssh/config 里选；可以顺便测试哪些
@@ -28,6 +29,7 @@ import sys
 import tempfile
 from datetime import datetime
 
+import configedit
 import sshutil
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -55,7 +57,32 @@ MSG = {
     "py_still": ("还是不行，请手动安装后再运行本脚本。", "Still missing; install them manually and rerun."),
     "py_ok": ("{py}：flask / pyyaml 都有。", "{py}: flask and pyyaml found."),
     "py_bad": ("{py} 不能运行。", "{py} doesn't run."),
-    "cfg_exists": ("已经有 config.yaml 了。[k] 保留  [r] 重新生成（旧的会备份）", "config.yaml already exists. [k] keep  [r] regenerate (old one is backed up)"),
+    "cfg_exists": ("已经有 config.yaml 了，进入配置模式（改集群列表）。", "config.yaml already exists: configuration mode (edit the cluster list)."),
+    "cfg_title": ("config.yaml 里的集群", "Clusters in config.yaml"),
+    "cfg_row_off": ("已停用（不刷新）", "disabled (not refreshed)"),
+    "cfg_row_hidden": ("网页上隐藏", "hidden on the page"),
+    "cfg_menu": ("[a] 从 ~/.ssh/config 加  [n] 手动加 ssh 别名  [t] 启用/停用  [d] 删除  [r] 全部重新生成  [回车] 完成",
+                 "[a] add from ~/.ssh/config  [n] add an ssh alias by hand  [t] enable/disable  [d] delete  [r] regenerate everything  [Enter] done"),
+    "cfg_choice": ("选一个", "Choose"),
+    "cfg_which": ("哪个集群？（编号）", "Which cluster? (number)"),
+    "cfg_none_new": ("~/.ssh/config 里的 Host 都已经在 config.yaml 里了。", "Every Host in ~/.ssh/config is already in config.yaml."),
+    "cfg_alias": ("ssh 别名（~/.ssh/config 里的 Host，或 user@host）", "ssh alias (a Host in ~/.ssh/config, or user@host)"),
+    "cfg_probe_one": ("ssh 上去测试一下 {h} 有没有 Slurm / SGE 吗？", "SSH to {h} to check for Slurm / SGE?"),
+    "cfg_probe_res": ("{h}：{st}", "{h}: {st}"),
+    "cfg_add_anyway": ("{h} 上没测到 Slurm / SGE，还是加上吗？", "No Slurm / SGE found on {h}; add it anyway?"),
+    "cfg_name_dup": ("已经有叫 {n} 的集群了，换个名字。", "There is already a cluster called {n}; pick another name."),
+    "cfg_added": ("已加上 {n}（{h}）", "Added {n} ({h})"),
+    "cfg_toggled": ("{n}：{st}", "{n}: {st}"),
+    "cfg_on": ("已启用", "enabled"),
+    "cfg_del_q": ("确定从 config.yaml 删掉 {n} 吗？（waitlog 里的历史数据不会删）", "Remove {n} from config.yaml? (its waitlog history is kept)"),
+    "cfg_deleted": ("已删除 {n}", "Removed {n}"),
+    "cfg_last": ("至少要留一个集群。", "At least one cluster must remain."),
+    "cli_q": ("装命令行工具 hpcjobs 吗？（{p}；之后在终端里打 hpcjobs 就能看）", "Install the hpcjobs command-line tool? ({p}; then just type hpcjobs in a terminal)"),
+    "cli_done": ("已装好：{p}", "Installed: {p}"),
+    "cli_path": ("注意：{d} 不在 PATH 里，加一行到 ~/.bashrc：export PATH=\"{d}:$PATH\"", "Note: {d} is not on PATH; add to ~/.bashrc: export PATH=\"{d}:$PATH\""),
+    "cli_removed": ("已删除命令 {p}", "Removed command {p}"),
+    "cfg_restart_q": ("config.yaml 改过了，现在重启服务让它生效吗？", "config.yaml changed; restart the service now so it takes effect?"),
+    "cfg_reload_hint": ("config.yaml 改过了；重启 dashboard 后生效。", "config.yaml changed; restart the dashboard for it to take effect."),
     "ssh_read": ("读取 ~/.ssh/config 里的 Host 来选集群吗？", "Read Host entries from ~/.ssh/config to pick clusters?"),
     "ssh_none": ("~/.ssh/config 里没找到具体的 Host。", "No concrete Host entries found in ~/.ssh/config."),
     "probe_q": ("挨个 ssh 上去测试哪些 Host 有 Slurm / SGE 吗？（只跑 `command -v sbatch` / `qstat -help`；需要 2FA 的不会替你输入，直接跳过）",
@@ -423,6 +450,181 @@ def read_values():
     return vals
 
 
+# ---------------- 配置模式：已经有 config.yaml 时改集群列表 ----------------
+def config_mode():
+    """列出现有集群，可以从 ~/.ssh/config 加、手动加、启用 / 停用、删除、全部重新生成。
+    只改 clusters: 里对应的几行（configedit.py），注释原样保留；第一次改之前备份一份。
+    返回 (改过没有, 现在的 ssh_host 列表)"""
+    changed = backed_up = False
+
+    def load():
+        with open(CONFIG, encoding="utf-8") as f:
+            return f.read()
+
+    def save(text):
+        nonlocal changed, backed_up
+        if not backed_up:
+            bak = f"{CONFIG}.bak.{datetime.now():%Y%m%d%H%M%S}"
+            shutil.copy2(CONFIG, bak)
+            print(m("backup", p=bak))
+            backed_up = True
+        tmp = CONFIG + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, CONFIG)
+        changed = True
+
+    def pick_one(cs):
+        v = ask(m("cfg_which"), "")
+        return cs[int(v) - 1] if v.isdigit() and 1 <= int(v) <= len(cs) else None
+
+    def add(text, host, status=None, ask_probe=True):
+        if status is None and ask_probe and yes(m("cfg_probe_one", h=host)):
+            status = probe(host)
+            print(m("cfg_probe_res", h=host, st=m("st_" + status)))
+        if status in ("noslurm", "down") and not yes(m("cfg_add_anyway", h=host), default=False):
+            return text
+        names = {c["name"] for c in configedit.clusters(text.splitlines(True))}
+        name = ask(m("name_for", h=host), host)
+        while name in names:
+            print(m("cfg_name_dup", n=name))
+            name = ask(m("name_for", h=host), host + "2")
+        text = configedit.add_cluster(text, name, host, "sge" if status == "sge" else None)
+        print(m("cfg_added", n=name, h=host))
+        return text
+
+    while True:
+        text = load()
+        cs = configedit.clusters(text.splitlines(True))
+        title(m("cfg_title"))
+        for i, c in enumerate(cs, 1):
+            k = c["keys"]
+            flags = [k.get("scheduler", "slurm")]
+            if k.get("enabled", "true").lower() == "false":
+                flags.append(m("cfg_row_off"))
+            if k.get("visible", "true").lower() == "false":
+                flags.append(m("cfg_row_hidden"))
+            print(f"  [{i}] {c['name']:<14} ssh {k.get('ssh_host', ''):<16} {' · '.join(flags)}")
+        print(m("cfg_menu"))
+        v = ask(m("cfg_choice"), "").strip().lower()
+        if not v:
+            break
+        if v == "r":
+            make_config()
+            changed = True
+            break
+        if v == "a":
+            have = {c["keys"].get("ssh_host") for c in cs}
+            hosts = [h for h in parse_ssh_config("~/.ssh/config") if h not in have]
+            if not hosts:
+                print(m("cfg_none_new"))
+                continue
+            with concurrent.futures.ThreadPoolExecutor(16) as ex:
+                targets = dict(zip(hosts, ex.map(ssh_target, hosts)))
+            status = {}
+            if yes(m("probe_q")):
+                print(m("probing", n=len(hosts)))
+                with concurrent.futures.ThreadPoolExecutor(16) as ex:
+                    status = dict(zip(hosts, ex.map(probe, hosts)))
+            for i, h in enumerate(hosts, 1):
+                print(f"  [{i:>2}] {h:<18} {targets.get(h, ''):<40} {m('st_' + status[h]) if h in status else ''}")
+            default = [i for i, h in enumerate(hosts, 1) if status.get(h) in ("slurm", "sge")]
+            while True:
+                sel = ask(m("pick", d=",".join(map(str, default)) or "-"), "")
+                try:
+                    idx = parse_selection(sel, len(hosts)) if sel else default
+                    break
+                except ValueError as e:
+                    print(m("pick_bad", x=e))
+            for i in idx:
+                text = add(text, hosts[i - 1], status.get(hosts[i - 1]), ask_probe=not status)
+            if idx:
+                save(text)
+        elif v == "n":
+            host = ask(m("cfg_alias"), "").strip()
+            if host:
+                new = add(text, host)
+                if new != text:
+                    save(new)
+        elif v == "t":
+            c = pick_one(cs)
+            if c:
+                on = c["keys"].get("enabled", "true").lower() == "false"
+                save(configedit.set_keys(text, c["name"], {"enabled": on}))
+                print(m("cfg_toggled", n=c["name"], st=m("cfg_on" if on else "cfg_row_off")))
+        elif v == "d":
+            c = pick_one(cs)
+            if c and len(cs) <= 1:
+                print(m("cfg_last"))
+            elif c and yes(m("cfg_del_q", n=c["name"]), default=False):
+                save(configedit.remove_cluster(text, c["name"]))
+                print(m("cfg_deleted", n=c["name"]))
+    return changed, existing_cluster_hosts()
+
+
+# ---------------- 命令行工具 hpcjobs ----------------
+def home_file():
+    """hpcjobs 从这里知道 dashboard 目录在哪（pip 装的 hpcjobs 不在这个目录里）"""
+    base = os.environ.get("APPDATA") if SYSTEM == "Windows" else (os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"))
+    return os.path.join(base or os.path.expanduser("~"), "hpcjobs", "home")
+
+
+def write_home():
+    try:
+        os.makedirs(os.path.dirname(home_file()), exist_ok=True)
+        with open(home_file(), "w", encoding="utf-8") as f:
+            f.write(APP_DIR + "\n")
+    except OSError:
+        pass
+
+
+def cli_path():
+    if SYSTEM == "Windows":  # 这个目录默认在用户的 PATH 里
+        return os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WindowsApps", "hpcjobs.cmd")
+    return os.path.expanduser("~/.local/bin/hpcjobs")
+
+
+def install_cli():
+    """没有 hpcjobs 命令（也没用 pip 装）时，问要不要放一个小启动脚本到 ~/.local/bin"""
+    write_home()
+    if shutil.which("hpcjobs") or not yes(m("cli_q", p=cli_path())):
+        return
+    path, py, script = cli_path(), sys.executable, os.path.join(APP_DIR, "hpcjobs.py")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\r\n" if SYSTEM == "Windows" else "\n") as f:
+        f.write(f'@"{py}" "{script}" %*\n' if SYSTEM == "Windows" else f'#!/bin/sh\nexec "{py}" "{script}" "$@"\n')
+    if SYSTEM != "Windows":
+        os.chmod(path, 0o755)
+    print(m("cli_done", p=path))
+    d = os.path.dirname(path)
+    if d not in os.environ.get("PATH", "").split(os.pathsep):
+        print(m("cli_path", d=d))
+
+
+def uninstall_cli():
+    path = cli_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            ours = os.path.join(APP_DIR, "hpcjobs.py") in f.read()
+    except OSError:
+        ours = False
+    if ours:
+        os.remove(path)
+        print(m("cli_removed", p=path))
+    try:
+        os.remove(home_file())
+    except OSError:
+        pass
+
+
+def service_installed():
+    if SYSTEM == "Darwin":
+        return os.path.exists(PLIST_PATH)
+    if SYSTEM == "Windows":
+        return os.path.exists(STARTUP_CMD)
+    return os.path.exists(UNIT_PATH)
+
+
 # ---------------- 服务：systemd（Linux）/ launchd（macOS）/ 启动文件夹（Windows） ----------------
 def passphrase_keys(hosts):
     keys = set()
@@ -603,6 +805,7 @@ def restart():
 
 
 def uninstall():
+    uninstall_cli()
     if SYSTEM == "Darwin":
         subprocess.run(["launchctl", "bootout", launchd_target()], capture_output=True)
         if os.path.exists(PLIST_PATH):
@@ -639,13 +842,25 @@ def main():
     else:
         os.chmod(ASKPASS, 0o755)
 
-    py = choose_python()
-
-    hosts = existing_cluster_hosts()
-    if os.path.exists(CONFIG) and ask(m("cfg_exists"), "k").lower().startswith("k"):
+    # 已经有 config.yaml（或 --config）：配置模式，改集群列表；服务也已经装好的话改完重启一下就结束
+    if os.path.exists(CONFIG):
+        print(m("cfg_exists"))
+        changed, hosts = config_mode()
+        set_config_value("language", LANG)  # 网页默认语言按这次选的
         values = read_values()
-        set_config_value("language", LANG)  # 保留旧 config 也按这次选的语言改网页默认语言
+        if service_installed():
+            if changed:
+                if yes(m("cfg_restart_q")):
+                    restart()
+                else:
+                    print(m("cfg_reload_hint"))
+            install_cli()
+            host = "127.0.0.1" if values["host"] in ("0.0.0.0", "::") else values["host"]
+            print(m("done_url", h=host, p=values["port"]))
+            return
+        py = choose_python()
     else:
+        py = choose_python()
         values, hosts = make_config()
 
     title({"Darwin": "launchd", "Windows": "Startup"}.get(SYSTEM, "systemd"))
@@ -658,6 +873,7 @@ def main():
             if bad:
                 print(m("keys_warn", k=", ".join(bad)))
         installed = install_service(py, values["port"])
+    install_cli()
     if not installed:
         print(m("done_manual", py=py, app=APP))
     host = "127.0.0.1" if values["host"] in ("0.0.0.0", "::") else values["host"]

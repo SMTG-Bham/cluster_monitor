@@ -38,6 +38,18 @@
 # hide_partitions（可选）：QoS → 分区 的树里总是收进"其他分区"的分区（支持通配符 * ?），
 #   "交到哪里"的建议也不考虑它们。现在一个 job 都没有的分区本来就会自动收起来。例如：
 #   hide_partitions: [gpu-devel, "*-test"]
+#
+# show_partitions / fold_partitions（可选）：图表视图里每个分区一个饼图；从来没交过 job 的分区
+#   （现在的 job 和 waitlog 历史里都没有）自动收进"更多"。这两个列表可以指定总是显示 / 总是收起，
+#   网页上把饼图拖进"更多"或拖回来（或点饼图右上角的小按钮）会自动写到这里，例如：
+#   fold_partitions: ["compute"]
+#   show_partitions: ["highmem"]
+#
+# visible / hidden_qos（可选）：网页顶上集群 / QoS 下拉框里的勾选框会写到这里。
+#   visible: false 的集群和 hidden_qos 里的 QoS 不在网页（和 hpcjobs）上显示，但照样刷新；
+#   想连刷新都停掉用 enabled: false。例如：
+#   visible: false
+#   hidden_qos: ["test"]
 
 #
 # qos（可选）：想在 QoS 面板里看哪些 QoS。不写的话会自动用

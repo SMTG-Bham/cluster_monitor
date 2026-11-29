@@ -1,0 +1,19 @@
+# pip install .   只装命令行工具 hpcjobs（单个文件，只用标准库），它读本机正在跑的 dashboard。
+# dashboard 服务本身在这个目录里运行：python3 install.py（会装成服务，并告诉 hpcjobs 这个目录在哪）。
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hpcjobs"
+version = "0.1.0"
+description = "Command-line view of the HPC Job Dashboard (Slurm / SGE jobs across clusters)"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = []
+
+[project.scripts]
+hpcjobs = "hpcjobs:main"
+
+[tool.setuptools]
+py-modules = ["hpcjobs"]

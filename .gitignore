@@ -12,3 +12,7 @@ waitlog/*.tmp
 waitlog_backups/
 models/
 dashboard.log
+
+# pip install . 生成的
+*.egg-info/
+build/

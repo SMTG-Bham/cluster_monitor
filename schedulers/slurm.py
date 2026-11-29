@@ -89,6 +89,8 @@ class Slurm(Scheduler):
             steps.append(("PART", "sinfo -h -o '%P|%a|%l|%F|%C'"))
             # 每个分区允许哪些 QoS、分区自己的 QoS、总节点/核数（有的集群不让 sinfo，但让 scontrol）
             steps.append(("PINFO", "scontrol show partition -o"))
+            # 每个节点的 GPU 总数 / 已用 / 状态（饼图里 GPU 分区按卡数算）；':0|' = 不截断、用 | 分隔
+            steps.append(("PGPU", "sinfo -h -N -O 'NodeList:0|,Partition:0|,Gres:0|,GresUsed:0|,StateCompact:0'"))
         if want.get("qos_info"):
             steps.append(("ASSOC", "sacctmgr -nP show assoc user=$USER format=qos"))
             steps.append(("QOS", f"sacctmgr -nP show qos format={QOS_LIMIT_FORMAT}"))
@@ -108,7 +110,7 @@ class Slurm(Scheduler):
 
     def optional_sections(self):
         # 比如 bluebear：sinfo 报 slurm_load_node: Access/permission denied
-        return {"PART", "PINFO", "SSHARE", "SPRIO_W", "SPRIO", "PDREASON"}
+        return {"PART", "PINFO", "PGPU", "SSHARE", "SPRIO_W", "SPRIO", "PDREASON"}
 
     def parse_jobs(self, sections, prev_jobs):
         name = self.cluster["name"]
@@ -166,6 +168,9 @@ class Slurm(Scheduler):
             # sinfo 有已用 / 空闲就用 sinfo 的，没有就保留 scontrol 的总数
             row["nodes"] = split_counts(nodes) or row.get("nodes")
             row["cpus"] = split_counts(cpus) or row.get("cpus")
+        for name, g in gpu_counts(sections.get("PGPU", [])).items():
+            if name in rows:
+                rows[name]["gpus"] = g
         return list(rows.values()) or None
 
     def parse_qos_info(self, sections):
@@ -224,6 +229,8 @@ def parse_squeue(lines, cluster_name):
             "start": clean_time(rec["start"]),  # PENDING 时是 Slurm 预计的开始时间
             "end": "",
             "cpus": rec["cpus"],
+            # GPU 卡数：%b 是每个节点要的（gres/gpu:a100:1），乘节点数
+            "gpus": backlog.parse_gpu(rec["tres"])[1] * (int(rec["nnodes"]) if rec["nnodes"].isdigit() else 1),
             "tres": rec["tres"] if rec["tres"] not in ("N/A", "(null)") else "",
             "workdir": rec["workdir"],
             "priority": rec["priority"],
@@ -283,6 +290,34 @@ def parse_load(lines, by="qos"):
             elif state == "PENDING":
                 entry["pending"] += count
     return load
+
+
+# 节点状态（去掉 * ~ # $ - 之类的后缀）：这些状态的节点新 job 用不了
+UNAVAILABLE = {"down", "drain", "drained", "drng", "draining", "fail", "failg", "failing", "maint",
+               "inval", "resv", "reserved", "unk", "unknown", "npc", "plnd", "boot", "futr", "future"}
+
+
+def gpu_counts(lines):
+    """sinfo -N 每节点一行 'node|partition|gres|gres_used|state' -> {分区: {alloc, idle, other, total}}（按 GPU 卡数）。
+    没有 GPU 的分区不出现。宕机 / drain 的节点：还在跑的卡算 alloc，其余算 other"""
+    out = {}
+    for line in lines:
+        f = line.split("|")
+        if len(f) != 5:
+            continue
+        node, part, gres, used, state = (x.strip() for x in f)
+        total = backlog.parse_gpu(gres)[1]
+        if not total:
+            continue
+        busy = min(backlog.parse_gpu(used)[1], total)
+        g = out.setdefault(part.rstrip("*"), {"alloc": 0, "idle": 0, "other": 0, "total": 0})
+        g["total"] += total
+        g["alloc"] += busy
+        if re.sub(r"[^a-z]", "", state.lower()) in UNAVAILABLE:
+            g["other"] += total - busy
+        else:
+            g["idle"] += total - busy
+    return out
 
 
 def split_counts(s):

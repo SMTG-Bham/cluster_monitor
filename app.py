@@ -38,6 +38,7 @@ from datetime import datetime, timezone
 import yaml
 from flask import Flask, abort, jsonify, render_template, request
 
+import configedit
 import jobfiles
 import predictor
 import schedulers
@@ -79,6 +80,23 @@ def load_config():
         path = EXAMPLE_CONFIG_PATH
     with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def set_cluster_lists(path, cluster, updates):
+    """改 config.yaml 里某个集群下面的几个键（updates = {键: 值}；值是列表写成 [a, b]，true / false 照写，
+    None 或空列表 = 删掉这个键），只动这几行，别的内容和注释原样保留（configedit.py）。
+    改完先用 yaml 解析一遍确认结果对了才写回去，不对就抛 ValueError。"""
+    with open(path, encoding="utf-8") as f:
+        text = configedit.set_keys(f.read(), cluster, updates)
+    got = next((c for c in (yaml.safe_load(text) or {}).get("clusters", []) if c.get("name") == cluster), None)
+    if got is None or any((k in got) if v is None or v == [] else got.get(k) != (v if isinstance(v, bool) else list(v))
+                          for k, v in updates.items()):
+        raise ValueError("config.yaml edit did not round-trip; left unchanged")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+    return got
 
 
 class NeedInput(Exception):
@@ -185,6 +203,7 @@ class Backend:
         self.current = None  # 正在执行的任务
         self.step_label = ""  # 正在执行的那一步
         self.batch_total = 0  # 这一批（从空闲到再次空闲）一共多少步，给进度条用
+        self.refresh_left = []  # 正在跑的刷新里还没刷完的集群（卡片上的刷新按钮转圈用）
         self.batch_done = 0
         self.version = 0  # 数据每变一次 +1，前端据此决定要不要重新拉 /api/jobs
         self.last_refresh = None
@@ -272,17 +291,34 @@ class Backend:
         self.version += 1
         self.cv.notify()
 
-    def enqueue_refresh(self, force=True, manual=False):
-        """manual: 用户点了"立即刷新"（只有这时才检查要不要备份 waitlog）"""
+    def enqueue_refresh(self, force=True, manual=False, only=None):
+        """manual: 用户点了"立即刷新"（只有这时才检查要不要备份 waitlog）；
+        only: 只刷新这一个集群（卡片右上角的按钮），None = 全部"""
         with self.lock:
             queued = next((t for t in self.queue if t["kind"] == "refresh"), None)
-            if queued:  # 已经排着一个刷新了
+            if queued:  # 已经排着一个刷新了：并进去（全部 + 单个 = 全部，单个 + 单个 = 两个）
                 queued["manual"] = queued.get("manual") or manual
                 queued["force"] = queued.get("force") or force
+                if queued.get("only") is not None:
+                    if only is None:
+                        queued["only"] = None
+                    elif only not in queued["only"]:
+                        queued["only"].append(only)
+                        queued["steps"] += 1
+                        self.batch_total += 1
+                        self.version += 1
+                        return True
+                    else:
+                        return False
+                    self.batch_total += len(self.clusters()) - queued["steps"]
+                    queued["steps"] = len(self.clusters())
+                    self.version += 1
+                    return True
                 return False
-            n = len(self.clusters())
-            self._enqueue({"kind": "refresh", "label": L("刷新作业状态", "Refreshing job status"),
-                           "steps": n, "force": force, "manual": manual})
+            n = len(self.clusters()) if only is None else 1
+            self._enqueue({"kind": "refresh", "label": L("刷新作业状态", "Refreshing job status") if only is None
+                           else L(f"刷新 {only}", f"Refreshing {only}"),
+                           "steps": n, "force": force, "manual": manual, "only": None if only is None else [only]})
             return True
 
     def _jobs_of(self, cluster):
@@ -476,8 +512,11 @@ class Backend:
         self._step_done()
 
     def run_refresh(self, task):
-        clusters = self.clusters()
-        if task.get("manual"):
+        only = task.get("only")
+        clusters = [c for c in self.clusters() if only is None or c["name"] in only]
+        with self.lock:
+            self.refresh_left = [c["name"] for c in clusters]
+        if task.get("manual") and only is None:
             self.maybe_backup_waitlog()
         for i, c in enumerate(clusters, 1):
             self._step(L(f"刷新 {c['name']}（{i}/{len(clusters)}）",
@@ -486,6 +525,8 @@ class Backend:
             self.annotate(r)
             with self.lock:
                 self.store_result(r)
+                if c["name"] in self.refresh_left:
+                    self.refresh_left.remove(c["name"])
             if r["ok"] and self.waitlog and self.check_waitlog_size():
                 try:
                     self.waitlog.update(r)
@@ -499,6 +540,8 @@ class Backend:
                             f"写 waitlog 出错: {e}", f"Failed to write waitlog: {e}")
             self._step_done()
             self.save_cache()
+        if only is not None:  # 只刷新了某几个集群：全局的"上次刷新"和自动刷新计时不动
+            return
         with self.lock:
             self.last_refresh = now_iso()
             self.results.get("_errors", {}).pop("worker", None)
@@ -628,6 +671,10 @@ class Backend:
             "queued": len(self.queue),
             "refresh_queued": any(t["kind"] == "refresh" for t in self.queue)
                               or (self.current or {}).get("kind") == "refresh",
+            # 还在等刷新的集群：正在刷的这一轮里没刷完的 + 排着的刷新要刷的
+            "refreshing": sorted(set(self.refresh_left if (self.current or {}).get("kind") == "refresh" else [])
+                                 | {n for t in self.queue if t["kind"] == "refresh"
+                                    for n in (t.get("only") or [c["name"] for c in self.clusters()])}),
         }
 
     def get_status(self):
@@ -637,12 +684,14 @@ class Backend:
     def get_state(self):
         with self.lock:
             clusters, jobs, errors = [], [], []
+            used = self.used_partitions()
             for c in self.clusters():
                 name = c["name"]
                 r = self.results.get(name)
                 if not r:
                     clusters.append({"name": name, "ok": None, "error": None, "qos": [],
-                                     "backlog": None, "at": None, "never": True})
+                                     "backlog": None, "at": None, "never": True,
+                                     "visible": c.get("visible", True) is not False, "hidden_qos": list(c.get("hidden_qos") or [])})
                     continue
                 if not r["ok"]:
                     errors.append(prefixed(f"{name}: ", r["error"]))
@@ -660,6 +709,14 @@ class Backend:
                     "features": r.get("features", sorted(schedulers.ALL_FEATURES)),
                     "backlog": r.get("backlog"), "overview": r.get("overview"),
                     "just_done": r.get("just_done"), "fairshare": r.get("fairshare"),
+                    # 我交过 job 的分区（waitlog 历史 + 现在能看到的，含刚结束的）：没交过的饼图收进"更多"
+                    "visible": c.get("visible", True) is not False,
+                    "hidden_qos": list(c.get("hidden_qos") or []),
+                    "show_partitions": list(c.get("show_partitions") or []),
+                    "fold_partitions": list(c.get("fold_partitions") or []),
+                    "used_partitions": sorted(used.get(name, set())
+                                              | {p for j in r.get("jobs", {}).values()
+                                                 for p in (j.get("partition") or "").split(",") if p}),
                 })
             errors.extend(as_l(e) for e in self.results.get("_errors", {}).values())
             inspect, pending = self.inspect_view(jobs)
@@ -719,6 +776,20 @@ class Backend:
         if not reason or not any(fnmatch.fnmatchcase(reason, p) for p in pats):
             return ""
         return "held" if sched and sched.releasable(reason) else "never"
+
+    def used_partitions(self):
+        """waitlog 里记过的我的 job 用过 / 申请过的分区：{集群: {分区}}（没开 waitlog 时为空）"""
+        out = {}
+        if not self.waitlog:
+            return out
+        with self.waitlog.lock:
+            rows = list(self.waitlog.rows.values())
+        for row in rows:
+            ps = out.setdefault(row.get("cluster", ""), set())
+            for p in (row.get("partition") or "").split(",") + [row.get("run_partition") or ""]:
+                if p.strip():
+                    ps.add(p.strip())
+        return out
 
     def scheduler_for(self, cluster):
         """config 里这个集群的 Scheduler 对象；集群不在 config 里了 / 类型不认识时 None"""
@@ -1104,9 +1175,68 @@ def api_status():
 
 @app.route("/api/refresh", methods=["POST"])
 def api_refresh():
-    """把一次刷新放进后台队列，马上返回（不等 SSH）"""
-    queued = backend.enqueue_refresh(force=True, manual=True)
+    """把一次刷新放进后台队列，马上返回（不等 SSH）。body 里有 cluster 就只刷新这一个"""
+    name = (request.get_json(silent=True) or {}).get("cluster")
+    if name is not None and not backend.cluster_by_name(name):
+        return jsonify({"ok": False, "error": f"unknown cluster {name}"}), 400
+    queued = backend.enqueue_refresh(force=True, manual=True, only=name)
     return jsonify({"ok": True, "queued": queued})
+
+
+@app.route("/api/pie_group", methods=["POST"])
+def api_pie_group():
+    """网页上把分区的饼图拖进"显示"或"更多（折叠）"：写进 config.yaml 这个集群的
+    show_partitions / fold_partitions。body: {"cluster", "partition", "group": "show" | "fold" | "auto"}"""
+    body = request.get_json(silent=True) or {}
+    name, part, group = body.get("cluster"), body.get("partition"), body.get("group")
+    c = backend.cluster_by_name(name) if isinstance(name, str) else None
+    if not c or not isinstance(part, str) or not part or len(part) > 200 or group not in ("show", "fold", "auto"):
+        return jsonify({"ok": False, "error": "bad request"}), 400
+    if not os.path.exists(CONFIG_PATH):
+        return jsonify({"ok": False, "error": L("没有 config.yaml（先运行 python3 install.py）",
+                                                "no config.yaml (run python3 install.py first)")}), 400
+    lists = {k: [x for x in (c.get(k) or []) if x != part] for k in ("show_partitions", "fold_partitions")}
+    if group != "auto":
+        lists[group + "_partitions"].append(part)
+    try:
+        set_cluster_lists(CONFIG_PATH, name, lists)
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+    with backend.lock:
+        c.update(lists)
+        backend.version += 1
+    return jsonify({"ok": True, **lists})
+
+
+@app.route("/api/visibility", methods=["POST"])
+def api_visibility():
+    """顶上集群 / QoS 下拉框里的勾选框：显示还是隐藏（只影响网页显示，照样刷新），写进 config.yaml：
+    集群 visible: false，QoS 写进这个集群的 hidden_qos。body: {"cluster", "qos"(可选), "visible": bool}"""
+    body = request.get_json(silent=True) or {}
+    name, qos, vis = body.get("cluster"), body.get("qos"), body.get("visible")
+    c = backend.cluster_by_name(name) if isinstance(name, str) else None
+    if not c or not isinstance(vis, bool) or (qos is not None and (not isinstance(qos, str) or not qos or len(qos) > 200)):
+        return jsonify({"ok": False, "error": "bad request"}), 400
+    if not os.path.exists(CONFIG_PATH):
+        return jsonify({"ok": False, "error": L("没有 config.yaml（先运行 python3 install.py）",
+                                                "no config.yaml (run python3 install.py first)")}), 400
+    if qos is None:
+        upd = {"visible": None if vis else False}
+    else:
+        hq = [x for x in (c.get("hidden_qos") or []) if x != qos] + ([] if vis else [qos])
+        upd = {"hidden_qos": hq}
+    try:
+        set_cluster_lists(CONFIG_PATH, name, upd)
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+    with backend.lock:
+        for k, v in upd.items():
+            if v is None or v == []:
+                c.pop(k, None)
+            else:
+                c[k] = v
+        backend.version += 1
+    return jsonify({"ok": True})
 
 
 @app.route("/api/settings", methods=["POST"])

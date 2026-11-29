@@ -617,7 +617,10 @@ def blueprint(backend):
 
     @bp.route("/refresh", methods=["POST"])
     def refresh():
-        backend.enqueue_refresh(force=True, manual=True)
+        name = request.args.get("cluster")  # ?cluster=young：只刷新这一个
+        if name and not backend.cluster_by_name(name):
+            return txt(f"unknown cluster {name}", 400)
+        backend.enqueue_refresh(force=True, manual=True, only=name or None)
         if request.args.get("wait", "1") != "0":
             deadline = time.time() + 600
             time.sleep(1)
