@@ -50,6 +50,13 @@
 #   想连刷新都停掉用 enabled: false。例如：
 #   visible: false
 #   hidden_qos: ["test"]
+#
+# path_aliases（可选，8786 用）：同一个目录在集群上的两种写法（软链接），8786 的 path= 两种都认，例如：
+#   path_aliases: {"/rds/projects/x/proj": "/rds/homes/u/me/project"}
+# 顶层的 drain_warn_days / drain_bad_days（默认 3 / 10）：QoS 额度满了时，按"按上限满额跑把我手上的全部跑完至少要几天"
+#   给 QoS 标签上色：额度没满金色，满了 < warn 橙，≥ warn 红，≥ bad 紫。
+# ignore_partitions（可选，8786 用）：/attention 的 IDLE_CAPACITY 不建议往这些分区补交，例如：
+#   ignore_partitions: ["compute"]
 
 #
 # qos（可选）：想在 QoS 面板里看哪些 QoS。不写的话会自动用
@@ -198,6 +205,9 @@ language: en
 # 纯文本视图（给 Claude / curl 读的）单独监听的端口，0 = 不开。网页端口下的 /text/... 也是同样的内容。
 # curl localhost:8786/help 看有哪些接口
 text_port: 8786
+# MCP 服务器（给 Claude Code 之类的 agent 当工具用，内容和 8786 一样），0 = 不开。接到 Claude Code：
+#   claude mcp add --transport http hpc http://127.0.0.1:8788/mcp
+mcp_port: 8788
 # 只允许这些地址（IP 或网段）打开页面，其他地址返回 403。不写 = 不限制。
 # host 设成 0.0.0.0 时建议写上，比如只让本机和 ZeroTier 网段看：
 #   allow_from: [127.0.0.1, "::1", 192.168.192.0/24]

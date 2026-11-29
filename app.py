@@ -82,6 +82,15 @@ def load_config():
         return yaml.safe_load(f)
 
 
+def duration_s(s):
+    """Slurm 时长 '1-02:03:04' / '02:03:04' / '03:04' -> 秒；UNLIMITED / 看不懂 -> None"""
+    m = re.fullmatch(r"(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)", (s or "").strip())
+    if not m:
+        return None
+    d, h, mi, se = (int(x) if x else 0 for x in m.groups())
+    return ((d * 24 + h) * 60 + mi) * 60 + se
+
+
 def set_cluster_lists(path, cluster, updates):
     """改 config.yaml 里某个集群下面的几个键（updates = {键: 值}；值是列表写成 [a, b]，true / false 照写，
     None 或空列表 = 删掉这个键），只动这几行，别的内容和注释原样保留（configedit.py）。
@@ -89,8 +98,8 @@ def set_cluster_lists(path, cluster, updates):
     with open(path, encoding="utf-8") as f:
         text = configedit.set_keys(f.read(), cluster, updates)
     got = next((c for c in (yaml.safe_load(text) or {}).get("clusters", []) if c.get("name") == cluster), None)
-    if got is None or any((k in got) if v is None or v == [] else got.get(k) != (v if isinstance(v, bool) else list(v))
-                          for k, v in updates.items()):
+    if got is None or any((k in got) if v is None or v == [] or v == {} else
+                          got.get(k) != (v if isinstance(v, (bool, dict)) else list(v)) for k, v in updates.items()):
         raise ValueError("config.yaml edit did not round-trip; left unchanged")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -219,6 +228,7 @@ class Backend:
         self.backlog = {}  # cluster name -> {"result": {...}, "model": {...}, "fetched_at": t}
         # 需要 2FA 的集群：先停一阵子不自动重试（"立即刷新"会强制重试）
         self.auth_blocked = {}  # cluster name -> {"until": t, "error": str}
+        self.ssh_log = {}  # cluster name -> [[时间戳, 成功?, 类型, 用途, 错误], ...]（最近 7 天，存进缓存）
         # 每次刷新把请求资源 / 当时的集群状态 / 等待时间记到 waitlog/*.csv（以后建模用）
         self.waitlog = None
         self.waitlog_dir = os.path.join(APP_DIR, config.get("waitlog_dir", "waitlog"))
@@ -266,6 +276,7 @@ class Backend:
         self.qos_info = data.get("qos_info", {})
         self.backlog = data.get("backlog", {})
         self.last_refresh = data.get("last_refresh")
+        self.ssh_log = data.get("ssh_log", {})
 
     def save_cache(self):
         with self.lock:
@@ -273,7 +284,7 @@ class Backend:
                 "last_good": self.last_good, "results": self.results,
                 "inspect_dirs": self.inspect_dirs, "inspect_job_err": self.inspect_job_err,
                 "qos_info": self.qos_info, "backlog": self.backlog,
-                "last_refresh": self.last_refresh,
+                "last_refresh": self.last_refresh, "ssh_log": self.ssh_log,
             }, ensure_ascii=False)
         tmp = CACHE_PATH + ".tmp"
         try:
@@ -597,9 +608,11 @@ class Backend:
                 timeout = cfg.get("ssh_timeout_seconds", 15) * 2 + du_timeout * len(dirs)
                 try:
                     ok, out, err = run_ssh(c["ssh_host"], cmd, timeout)
+                    self.record_ssh(c["name"], "ok" if ok else "timeout" if err == "ssh timeout" else "conn", "inspect", err)
                 except NeedInput as e:
                     ok, out, err = False, "", L(f"需要交互输入（2FA/密码）：{e}",
                                                 f"Interactive input required (2FA/password): {e}")
+                    self.record_ssh(c["name"], "need_input", "inspect", str(e))
                 if ok:
                     parsed = jobfiles.parse_output(out)
                     for n, (d, _) in enumerate(plan):
@@ -691,7 +704,8 @@ class Backend:
                 if not r:
                     clusters.append({"name": name, "ok": None, "error": None, "qos": [],
                                      "backlog": None, "at": None, "never": True,
-                                     "visible": c.get("visible", True) is not False, "hidden_qos": list(c.get("hidden_qos") or [])})
+                                     "visible": c.get("visible", True) is not False, "hidden_qos": list(c.get("hidden_qos") or []),
+                                     "ssh": self.ssh_summary(name)})
                     continue
                 if not r["ok"]:
                     errors.append(prefixed(f"{name}: ", r["error"]))
@@ -707,11 +721,12 @@ class Backend:
                     "load_private": r.get("load_private", False), "qos": r.get("qos", []),
                     "scheduler": r.get("scheduler", "slurm"), "qos_label": r.get("qos_label", "QoS"),
                     "features": r.get("features", sorted(schedulers.ALL_FEATURES)),
-                    "backlog": r.get("backlog"), "overview": r.get("overview"),
+                    "backlog": r.get("backlog"), "overview": r.get("overview"), "sched_stats": r.get("sched_stats"),
                     "just_done": r.get("just_done"), "fairshare": r.get("fairshare"),
                     # 我交过 job 的分区（waitlog 历史 + 现在能看到的，含刚结束的）：没交过的饼图收进"更多"
                     "visible": c.get("visible", True) is not False,
                     "hidden_qos": list(c.get("hidden_qos") or []),
+                    "ssh": self.ssh_summary(name),
                     "show_partitions": list(c.get("show_partitions") or []),
                     "fold_partitions": list(c.get("fold_partitions") or []),
                     "used_partitions": sorted(used.get(name, set())
@@ -736,6 +751,8 @@ class Backend:
                 "alerts": self.alerts(jobs),
                 "model": self.model_status(),
                 "settings": {"dir_size_warn_gb": self.config.get("dir_size_warn_gb", 30),
+                             "drain_warn_days": self.config.get("drain_warn_days", 3),
+                             "drain_bad_days": self.config.get("drain_bad_days", 10),
                              "dir_files_warn": self.config.get("dir_files_warn", 50)},
             }), parse_constant=lambda _: None)
 
@@ -775,7 +792,125 @@ class Backend:
         pats = self.config.get("never_run_reasons", DEFAULT_NEVER_RUN) or []
         if not reason or not any(fnmatch.fnmatchcase(reason, p) for p in pats):
             return ""
+        # BadConstraints 但 Slurm 给了预计开始时间：其实在正常排队（比如分区列表里混了装不下的分区，
+        # 其他分区能跑），不算挂起；没有预计开始时间的（优先级被设成 0 的那种）才需要 release
+        if reason == "BadConstraints" and j.get("start"):
+            return ""
         return "held" if sched and sched.releasable(reason) else "never"
+
+    # ---------------- ssh 记录：每次真的连了集群就记一笔（成功 / 失败类型） ----------------
+    def record_ssh(self, cluster, kind, purpose, error=""):
+        """kind: ok / timeout / conn（连不上 / 被断开）/ need_input（要 2FA / 密码）/ cmd（连上了但命令都失败）"""
+        now = time.time()
+        with self.lock:
+            log = [x for x in self.ssh_log.get(cluster, []) if now - x[0] < 7 * 86400][-500:]
+            log.append([now, kind == "ok", kind, purpose, "" if kind == "ok" else str(as_l(error) if error else "")[:200]])
+            self.ssh_log[cluster] = log
+
+    def ssh_summary(self, cluster):
+        """调用方已持有 self.lock"""
+        log = self.ssh_log.get(cluster, [])
+        now = time.time()
+        day = [x for x in log if now - x[0] < 86400]
+        streak = 0
+        for x in reversed(log):
+            if x[1]:
+                break
+            streak += 1
+        iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds") if t else None
+        last_ok = next((x[0] for x in reversed(log) if x[1]), None)
+        last_fail = next((x for x in reversed(log) if not x[1]), None)
+        kinds = {}
+        for x in day:
+            if not x[1]:
+                kinds[x[2]] = kinds.get(x[2], 0) + 1
+        return {"fail_streak": streak, "tries_24h": len(day), "fails_24h": sum(1 for x in day if not x[1]),
+                "fail_kinds_24h": kinds, "last_ok": iso(last_ok), "last_fail": iso(last_fail[0]) if last_fail else None,
+                "last_fail_kind": last_fail[2] if last_fail else None, "tries_7d": len(log),
+                "fails_7d": sum(1 for x in log if not x[1])}
+
+    # ---------------- 8786 用：agent 触发刷新的限频、sbatch --test-only 估计开始时间 ----------------
+    def last_ssh_try(self, cluster, purpose="refresh"):
+        with self.lock:
+            return next((x[0] for x in reversed(self.ssh_log.get(cluster, [])) if x[3] == purpose), None)
+
+    def estimate(self, cluster, req):
+        """在集群上对假想的 job 跑 sbatch --test-only（不会提交），问 Slurm 什么时候能开始。
+        req: partition（逗号分隔，不写 = 我现在有 job 的分区）、qos、nodes、ntasks、cpus_per_task、gpus、mem、time_h，
+        或者 like=<jobid>：照着这个 job 的申请（分区、QoS、节点数、任务数、GPU、内存、时限）估。
+        返回 (rows, error)；rows = [{partition, request, start, procs, nodes, note}]"""
+        import shlex
+        c = self.cluster_by_name(cluster)
+        sched = self.scheduler_for(cluster)
+        if not c or not sched or sched.kind != "slurm":
+            return None, "estimate needs a Slurm cluster"
+        now = time.time()
+        blocked = self.auth_blocked.get(cluster)
+        if blocked and now < blocked["until"]:
+            return None, "NEED_2FA: log in once in a terminal first"
+        gap = self.config.get("estimate_min_seconds", 30)
+        num = lambda k, d=None: str(int(float(req[k]))) if str(req.get(k) or "").replace(".", "", 1).isdigit() else d
+        prefix, jobs = "", (self.last_good.get(cluster) or {}).get("jobs", {})
+        if req.get("like"):
+            j = jobs.get(str(req["like"]))
+            if not j:
+                return None, f"job {req['like']} not found on {cluster}"
+            # 已经在排队的 job：直接给 squeue 的预计开始时间和原因（test-only 不考虑 QoS 上限和排队顺序，差得很远），不 ssh
+            if j.get("state") in PENDING and str(req.get("force_test") or "") not in ("1", "true"):
+                return [{"partition": j.get("partition"), "request": f"queued job {j['id']} (squeue, not test-only)",
+                         "start": j.get("start") or None, "procs": j.get("cpus"), "nodes": j.get("nodelist") or None,
+                         "note": f"reason={j.get('never_run') or j.get('reason') or '-'}"}], None
+            parts = [x for x in (j.get("partition") or "").split(",") if x]
+            qos, nodes = j.get("qos") or "", j.get("nnodes") or "1"
+            gpus = str(j.get("gpus") or 0)
+            tl = j.get("time_limit") or "1:00:00"
+            mem = j.get("mem") or ""
+            # 任务数 squeue 没有，用 scontrol 现查（拿不到就按 CPU 数）
+            prefix = f"n=$(scontrol show job {shlex.quote(j['id'])} 2>/dev/null | grep -oE 'NumTasks=[0-9]+' | head -1 | cut -d= -f2); "
+            ntasks, cpt = "${n:-" + str(int(j.get("cpus") or 1)) + "}", None
+        else:
+            parts = [x for x in (req.get("partition") or "").split(",") if x] or sorted(
+                {p for jj in jobs.values() if jj.get("state") in ACTIVE | PENDING for p in (jj.get("partition") or "").split(",") if p})
+            qos, nodes, gpus, mem = req.get("qos") or "", num("nodes", "1"), num("gpus", "0"), req.get("mem") or ""
+            ntasks, cpt = num("ntasks") or num("cpus", "1"), num("cpus_per_task")
+            h = float(req.get("time_h") or 24)
+            tl = f"{int(h)}:{int(round((h % 1) * 60)):02d}:00"
+        if not parts:
+            return None, "no partition given and no jobs to copy one from"
+        if not re.fullmatch(r"[\w.,:@=+-]*", qos + mem + tl + nodes + gpus) or any(not re.fullmatch(r"[\w.-]+", p) for p in parts):
+            return None, "bad parameters"
+        opts = f"{('-q ' + qos) if qos else ''} -N {nodes} -n {ntasks} {('-c ' + cpt) if cpt else ''} " \
+               f"{('--gres=gpu:' + gpus) if gpus != '0' else ''} {('--mem=' + mem) if mem else ''} -t {tl}"
+        last = self.last_ssh_try(cluster, "estimate")  # 只有真的要 ssh 时才限频（上面查已排队 job 的不 ssh）
+        if last and time.time() - last < gap:
+            return None, f"rate limited: one estimate per {gap}s per cluster (last {time.time() - last:.0f}s ago)"
+        cmd = prefix + "; ".join(f"echo @@EST {p}; sbatch --test-only -p {p} {opts} --wrap=true 2>&1 | tail -n 2" for p in parts)
+        try:
+            ok, out, err = run_ssh(c["ssh_host"], cmd, self.config.get("ssh_timeout_seconds", 15) * 2)
+        except NeedInput as e:
+            self.record_ssh(cluster, "need_input", "estimate", str(e))
+            return None, f"NEED_2FA: {e}"
+        self.record_ssh(cluster, "ok" if ok else "timeout" if err == "ssh timeout" else "conn", "estimate", err)
+        if not ok:
+            return None, f"ssh failed: {err}"
+        rows, cur = [], None
+        for line in out.splitlines():
+            m = re.match(r"@@EST (\S+)", line.strip())
+            if m:
+                shown = re.sub(r"\$\{n:-(\d+)\}", r"<NumTasks of job, else \1>", re.sub(r"\s+", " ", opts).strip())
+                cur = {"partition": m.group(1), "request": shown, "start": None, "procs": None, "nodes": None, "note": ""}
+                rows.append(cur)
+                continue
+            if cur is None or not line.strip():
+                continue
+            # 'Job 208149 to start at 2026-12-02T15:41:31 a using 128 processors on nodes node-w12a-002 in partition hbm'
+            #（有的版本时间后面多一个字段）
+            m = re.search(r"to start at (\S+)\s+(?:\S+\s+)?using (\d+) processors on nodes (\S+)", line)
+            if m:
+                cur.update(start=m.group(1), procs=int(m.group(2)), nodes=m.group(3))
+            elif not cur["start"]:
+                cur["note"] = (cur["note"] + " " + line.strip()).strip()[:200]
+        return rows, None
 
     def used_partitions(self):
         """waitlog 里记过的我的 job 用过 / 申请过的分区：{集群: {分区}}（没开 waitlog 时为空）"""
@@ -816,6 +951,23 @@ class Backend:
                         "held": bool(sched) and sched.releasable(reason),
                         "release": sched.release_command(reason, ids) if sched else None,
                         "stale": any(j.get("stale") for j in js)})
+        # 0.5) 快到时限、后面又没有续交的 job（链会断在这里）
+        frac = self.config.get("near_timeout_fraction", 0.9)
+        by_cluster = {}
+        for j in jobs:
+            by_cluster.setdefault(j["cluster"], []).append(j)
+        for cluster, js in sorted(by_cluster.items()):
+            followed = {d.get("id") for j in js if j["state"] in PENDING for d in j.get("deps") or []}
+            near = []
+            for j in js:
+                if j["state"] not in ACTIVE or not j.get("live", True):
+                    continue
+                used, lim = duration_s(j.get("time_used")), duration_s(j.get("time_limit"))
+                if used and lim and used >= frac * lim and j["id"] not in followed and base_jid(j["id"]) not in followed:
+                    near.append({"id": j["id"], "left_min": round((lim - used) / 60), "dir": j.get("workdir") or ""})
+            if near:
+                out.append({"type": "near_timeout", "cluster": cluster, "jobs": [x["id"] for x in near], "detail": near,
+                            "stale": any(j.get("stale") for j in js)})
         # 1) 好几个 job 同时在同一个目录里跑（一般是 dependency 没设对）
         #    同一个 array job 的不同 task 共用目录是正常的，不算
         running = {}
@@ -895,10 +1047,12 @@ class Backend:
                     f"Log in once with `ssh {c['ssh_host']}` in a terminal")
             self.auth_blocked[name] = {
                 "until": now + cfg.get("auth_retry_minutes", 10) * 60, "error": msg}
+            self.record_ssh(name, "need_input", "refresh", str(e))
             return {"name": name, "ok": False, "need_input": True, "error": msg,
                     "warnings": [], "jobs": {}, "qos": []}
         self.auth_blocked.pop(name, None)
         if not ok:
+            self.record_ssh(name, "timeout" if err == "ssh timeout" else "conn", "refresh", err)
             return {"name": name, "ok": False, "error": err or "ssh failed", "warnings": [],
                     "jobs": {}, "qos": []}
 
@@ -907,8 +1061,10 @@ class Backend:
         required = sched.required_sections()
         if "END" not in sections or required <= failed:
             names = "/".join(sorted(x.lower() for x in required))
+            self.record_ssh(name, "cmd", "refresh", err[-200:] or f"{names} failed")
             return {"name": name, "ok": False, "error": err[-300:] or L(f"{names} 都失败了", f"{names} all failed"),
                     "warnings": [], "jobs": {}, "qos": []}
+        self.record_ssh(name, "ok", "refresh")
         quiet = sched.optional_sections()
         for sec in sorted(failed):
             # 积压分析 / 分区信息失败会在各自的面板里说明，这里不重复报
@@ -963,7 +1119,11 @@ class Backend:
         stuck = {jid: self.stuck_kind(sched, j) for jid, j in jobs.items()}
         qos_table = self.build_qos_table(c, jobs, cached, load, with_load, stuck)
         bl_result = bl_cached["result"] if bl_cached else None
-        return {"name": name, "ok": True, "error": None, "warnings": warnings,
+        try:
+            sched_stats = sched.parse_sched_stats(sections)
+        except Exception:  # noqa: BLE001  拿不到不影响别的
+            sched_stats = None
+        return {"name": name, "ok": True, "error": None, "warnings": warnings, "sched_stats": sched_stats,
                 "history_ok": sched.has("history") and sched.HISTORY_SECTION not in failed,
                 "load_private": load_private, "scheduler": sched.kind,
                 "features": sorted(sched.features), "qos_label": sched.qos_label,
@@ -1162,6 +1322,28 @@ def index():
     return render_template("index.html", default_lang=lang if lang in ("zh", "en") else "")
 
 
+# 装成 Chrome / 安卓应用（PWA）：清单 + 一个什么都不缓存的 service worker（Chrome 要求有）。
+# 注意 Chrome 只允许 https 或 localhost 的页面装成独立应用，局域网 http 只能"添加到主屏幕"
+@app.route("/manifest.webmanifest")
+def manifest():
+    return app.response_class(json.dumps({
+        "name": "HPC Job Dashboard", "short_name": "HPC jobs", "id": "./", "start_url": "./", "scope": "./",
+        "display": "standalone", "background_color": "#0f1117", "theme_color": "#161922",
+        "icons": [{"src": "static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                  {"src": "static/icon-512.png", "sizes": "512x512", "type": "image/png"},
+                  {"src": "static/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+    }), mimetype="application/manifest+json")
+
+
+@app.route("/sw.js")
+def service_worker():
+    # 不缓存任何东西：每次都从服务器拿最新的数据（只是满足"可安装"的要求）
+    js = ("self.addEventListener('install', e => self.skipWaiting());\n"
+          "self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));\n"
+          "self.addEventListener('fetch', e => {});\n")
+    return app.response_class(js, mimetype="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
 @app.route("/api/jobs")
 def api_jobs():
     return jsonify(backend.get_state())
@@ -1336,8 +1518,30 @@ def start_text_server():
     threading.Thread(target=srv.serve_forever, daemon=True, name="text-server").start()
 
 
+# MCP 服务器（给 Claude Code 之类的 agent 当工具用，和 8786 同一套数据）：单独的 mcp_port（默认 8788，0 = 不开）
+import mcpserver  # noqa: E402
+
+mcp_app = Flask("mcp")
+mcp_app.before_request(check_client_ip)
+mcp_app.register_blueprint(mcpserver.blueprint(backend))
+
+
+def start_mcp_server():
+    port = config.get("mcp_port", 8788)
+    if not port:
+        return
+    from werkzeug.serving import make_server
+    try:
+        srv = make_server(config.get("host", "127.0.0.1"), port, mcp_app, threaded=True)
+    except OSError as e:
+        print(f"mcp_port {port}: {e}")
+        return
+    threading.Thread(target=srv.serve_forever, daemon=True, name="mcp-server").start()
+
+
 if __name__ == "__main__":
     backend.start()
     start_text_server()
+    start_mcp_server()
     app.run(host=config.get("host", "127.0.0.1"), port=config.get("port", 8787), debug=False,
             threaded=True)

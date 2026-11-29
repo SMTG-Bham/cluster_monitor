@@ -76,15 +76,17 @@ def section_end(lines):
 
 
 def set_keys(text, cluster, updates):
-    """updates = {键: 值}；列表写成 [a, b]，其它用 scalar()；None 或空列表 = 删掉这个键"""
+    """updates = {键: 值}；列表写成 [a, b]，字典写成 {"a": "b"}，其它用 scalar()；None / 空列表 / 空字典 = 删掉这个键"""
     lines = text.splitlines(keepends=True)
     c = next((x for x in clusters(lines) if x["name"] == cluster), None)
     if c is None:
         raise ValueError(f"cluster {cluster} not found in config.yaml")
     item, end, key_ind = c["start"], c["end"], c["base"] + 2
     for key, vals in updates.items():
-        if vals is None or vals == []:
+        if vals is None or vals == [] or vals == {}:
             new = []
+        elif isinstance(vals, dict):  # {"a": "b"} 写成 JSON 那样的一行（也是合法 YAML）
+            new = [" " * key_ind + f"{key}: " + json.dumps(vals, ensure_ascii=False) + "\n"]
         elif isinstance(vals, (list, tuple)):
             new = [" " * key_ind + f"{key}: [" + ", ".join(json.dumps(v, ensure_ascii=False) for v in vals) + "]\n"]
         else:

@@ -126,6 +126,10 @@ class Scheduler(ABC):
         return tpl.format(ids=" ".join(q), ids_csv=shlex.quote(",".join(ids)) if any("[" in i for i in ids)
                           else ",".join(ids))
 
+    def parse_sched_stats(self, sections):
+        """调度器统计（Slurm 的 sdiag）；没有就 None"""
+        return None
+
     def analyze_backlog(self, sections):
         """返回 (给前端的 result, 给 estimate_job 用的 model)"""
         raise NotImplementedError

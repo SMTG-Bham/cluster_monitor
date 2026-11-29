@@ -283,26 +283,39 @@ section to the tables (remembered per browser). Hover any mark for its numbers.
     `loop_warn_extra_seconds`, `loop_warn_real_seconds`
   - click a job id to jump to it, click a path to copy it
 
-### Plain-text view for Claude / curl (port 8786)
-The same data as the page, as aligned plain text, on `text_port` (default 8786, `0` = off;
-also under `/text/...` on the page's port). `allow_from` applies here too.
+### Agent API (port 8786)
+Plain-text endpoints meant for agents such as Claude, on `text_port` (default 8786, `0` = off; also under `/text/...`
+on the page's port). `allow_from` applies. `curl -s localhost:8786/` prints a short guide for an agent with no context
+(what this is, how to read the output, quick start, what the states mean, that predicted times are rough).
+Every answer is TSV: line 1 `# <endpoint> generated=... young=ok(age 12m) bluebear=STALE(age 41h: ...) help=GET /help`,
+line 2 `#` + fixed column names, one row per item, nothing truncated, `-` for empty, optional `# summary:` at the end.
+`?fmt=json` for jq, `?fmt=text` for the older aligned human view; `?respect_view=1` applies the page's hidden / folded settings.
 ```bash
-curl -s localhost:8786/                      # overview: clusters, alerts, finished since last refresh, running, queued groups
-curl -s "localhost:8786/jobs?state=failed"   # ?state=active|running|pending|dep|done|failed|just_done|all, ?cluster= ?q= ?flat=1 ?limit=
-curl -s "localhost:8786/job/sulis/2273176?read=1"  # one job + its folder (files, OUTCAR LOOP, tails); read=1 reads it first
-curl -s localhost:8786/done                  # jobs that ended between the last two refreshes
-curl -s "localhost:8786/qos?cluster=young"   # QoS -> partition tree with expected waits
-curl -s localhost:8786/fairshare             # Slurm fairshare vs other users, what priority depends on, queue position
-curl -s "localhost:8786/suggest?cpus=64&time_h=24"   # where a new job would start soonest
-curl -s -X POST localhost:8786/refresh       # refresh now, wait, then print the overview (?wait=0 to not wait)
-curl -s localhost:8786/help
+curl -s localhost:8786/status                          # per cluster: data age / why stale, my running / queued / on deps / held / won't start
+curl -s "localhost:8786/jobs?path=LPS/2611&state=ended&since=6h"   # also name=<glob> cluster= partition= qos= state=running|pending|depend|held|never|failed|all
+curl -s "localhost:8786/dirs?path=LPS"                 # per work folder (matched across clusters by its last two levels): clusters, dependency chains, head / tail
+curl -s "localhost:8786/attention?path=LPS"            # HELD (+ release command), NEVER, NEAR_TIMEOUT, ENDED_TIMEOUT / FAILED / OOM, DUP, DUAL_STARTED (+ scancel), IDLE_CAPACITY
+curl -s "localhost:8786/capacity?cluster=bluebear"     # per partition: idle nodes / CPUs / GPUs by node size, my jobs by job size, QoS limits used / left, sdiag backfill depth
+curl -s "localhost:8786/estimate?cluster=young&like=192970"   # Slurm's own start estimate (sbatch --test-only, nothing submitted) for a job like this one
+curl -s "localhost:8786/job/sulis/2273176?read=1"      # one job + its folder (text)
+curl -s "localhost:8786/suggest?cpus=64&time_h=24"     # where a new job would start soonest (text; a rough model)
+curl -s -X POST "localhost:8786/refresh?cluster=young" # refresh one cluster (or all), wait, then print /status
 ```
-Job lists show each job's (or group's) working folder in a `dir` column. Pending Slurm jobs show
-`#N/M @partition`: the position among eligible pending jobs in that partition (from `sprio`; jobs
-waiting on dependencies or held don't count, and backfill can still start small jobs out of order).
-The fairshare summary (`sshare -U`) says how your fairshare compares with the other users who have
-queued jobs and how many times your share you've used. Clusters that only show you your own jobs
-(e.g. bluebear) give no position. Not available on SGE.
+Ended jobs carry `cpu_eff` (CPU time / (elapsed × CPUs); about 0.5 at full load on hyper-threaded nodes), `max_rss_mb` and
+`mem_eff` (peak / requested memory). `POST /refresh` is rate-limited to one real ssh per cluster per
+`agent_refresh_min_minutes` (default 2), so agents polling in a loop don't hammer the schedulers.
+A cluster can have `path_aliases: {"/rds/projects/...": "/home/me/project"}` in `config.yaml` so both spellings of a
+symlinked folder match `path=`.
+
+### MCP server (port 8788)
+The same data as the agent API, as [MCP](https://modelcontextprotocol.io) tools, so an agent such as Claude Code can call them
+directly instead of reading the guide and building curl commands. Streamable HTTP transport, plain JSON replies, no extra
+dependencies; `mcp_port` in `config.yaml` (default 8788, `0` = off); `allow_from` applies.
+```bash
+claude mcp add --transport http hpc http://127.0.0.1:8788/mcp
+```
+Tools: `hpc_guide`, `hpc_status`, `hpc_jobs`, `hpc_dirs`, `hpc_attention`, `hpc_capacity`, `hpc_job`, `hpc_estimate`, `hpc_refresh`
+(same parameters and TSV output as the matching 8786 endpoints; `fmt: "json"` for JSON).
 
 ### Command line (`hpcjobs`)
 A terminal view of the running dashboard (standard library only, Python ≥ 3.8). Install it with
@@ -577,15 +590,23 @@ ssh-agent，所以 key 不能设密码；macOS 的 LaunchAgent 在你的登录�
     `loop_warn_ratio`、`loop_warn_extra_seconds`、`loop_warn_real_seconds`
   - 点 job id 跳过去，点路径复制
 
-### 给 Claude / curl 看的纯文本（8786 端口）
-和网页同一份数据，输出成对齐的纯文本，监听 `text_port`（默认 8786，`0` = 不开；网页端口下的
-`/text/...` 也一样）。`allow_from` 同样生效。接口见上面英文部分的例子，或者
-`curl -s localhost:8786/help`。常用：`/` 总览、`/jobs?state=failed`、`/job/集群/id?read=1`、
-`/done`、`/qos`、`/fairshare`、`/suggest?cpus=64&time_h=24`、`POST /refresh`（刷新完再返回总览）。
-job 列表最后一列 `dir` 是工作目录（分组的显示代表 job 的目录）。Slurm 排队中的 job 显示 `#N/M @分区`，
-意思是在这个分区参与排序的排队 job 里排第几。数据来自 sprio；等依赖的、被 hold 的不算，backfill 仍可能让小 job 插队。
-`/fairshare` 用几行说明：你的 fairshare 和其他有排队 job 的用户比怎么样，用了自己份额的几倍，
-优先级主要由哪一项决定。只能看到自己 job 的集群（比如 bluebear）没有排位；SGE 没有这项。
+### 给 agent 用的接口（8786 端口）
+给 Claude 这类 agent 用的纯文本接口，监听 `text_port`（默认 8786，`0` = 不开；网页端口下的 `/text/...` 也一样），
+`allow_from` 同样生效。`curl -s localhost:8786/` 会给出一段说明，没有上下文的 agent 也能上手：这是什么、怎么读、
+快速上手步骤、各种状态的意思、预计时间不准不能当硬依据。
+所有回答都是 TSV：第一行 `# <接口> generated=... young=ok(age 12m) bluebear=STALE(age 41h: ...) help=GET /help`，
+第二行 `#` + 固定列名，一行一条、不截断、空值 `-`，最后可能有 `# summary:`。`?fmt=json` 给 jq，`?fmt=text`
+是以前给人看的对齐格式，`?respect_view=1` 按网页上的隐藏 / 折叠设置过滤。接口：`/status`、`/jobs?path=&name=&state=&since=`、
+`/dirs?path=`（按工作目录汇总，跨集群按最后两级目录对上，依赖链头尾）、`/capacity`（每个分区按节点大小的空闲、我的 job 按大小分、
+额度用了多少 / 还剩多少、sdiag 回填深度）、`/estimate?like=<jobid>`（sbatch --test-only，Slurm 自己的开始时间估计，不会提交）、`/attention?path=`（挂起 + release 命令、不会开始、
+超时没续、失败 / OOM、同目录多条链、双交一边已开始 + scancel、哪里该补交）、`/job/集群/id?read=1`、`/suggest`、
+`POST /refresh?cluster=`。例子见上面英文部分。集群可以在 `config.yaml` 里写 `path_aliases`，让软链接的两种路径都能被 `path=` 匹配。
+
+### MCP 服务器（8788 端口）
+和 8786 同一套数据，包成 [MCP](https://modelcontextprotocol.io) 工具，Claude Code 之类的 agent 可以直接当工具调用，不用先读说明再拼 curl。
+Streamable HTTP 传输、直接回 JSON、不需要额外依赖；`config.yaml` 的 `mcp_port`（默认 8788，`0` = 不开），`allow_from` 同样生效。
+接到 Claude Code：`claude mcp add --transport http hpc http://127.0.0.1:8788/mcp`。工具：`hpc_guide`、`hpc_status`、`hpc_jobs`、
+`hpc_dirs`、`hpc_attention`、`hpc_capacity`、`hpc_job`、`hpc_estimate`、`hpc_refresh`，参数和输出和 8786 对应的接口一样。
 
 ### 命令行（`hpcjobs`）
 在终端里看正在跑的 dashboard（只用标准库，Python ≥ 3.8）。用 `install.py` 装（在 `~/.local/bin` 放一个

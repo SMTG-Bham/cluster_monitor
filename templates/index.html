@@ -3,12 +3,16 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#161922">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="static/icon-192.png">
+<link rel="apple-touch-icon" href="static/icon-192.png">
 <title>HPC Job Dashboard</title>
 <style>
   :root{
     --bg:#0f1117; --panel:#161922; --panel2:#1b1f2a; --border:#2a2e3a; --text:#e6e8ee; --muted:#8b90a0;
     --accent:#5b8def; --row-hover:#1e2330; --child:#12151d;
-    --ok:#2ecc71; --warn:#f1c40f; --bad:#e74c3c; --held:#5dade2; --gold:#e0a82e;
+    --ok:#2ecc71; --warn:#f1c40f; --bad:#e74c3c; --held:#5dade2; --gold:#e0a82e; --rk-others:#2c5f9e; --purple:#8e44ad; --orange:#e67e22;
     /* 图表：分类色（色盲校验过，暗色背景）+ 别人 / 宕机的灰 */
     --c1:#3987e5; --c2:#d95926; --c3:#199e70; --c-other:#3a4052; --c-down:#4a5063; --c-idle:#2b3142; --c-grid:#232733;
   }
@@ -215,6 +219,19 @@
   .viz .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px;}
   .viz .legend i.line{height:2px;width:12px;vertical-align:3px;}
   .viz .empty{padding:14px 0;}
+  .viz .rk{margin:4px 0 12px;max-width:680px;}
+  .viz .rk-h{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;}
+  .viz .rk-h b{font-size:14px;}
+  .viz .rk-pos{font-size:16px;font-weight:700;}
+  .viz .rk-of{font-size:12px;font-weight:400;color:var(--muted);}
+  .viz .rk-bar{display:flex;gap:2px;height:14px;margin:5px 0 2px;}
+  .viz .rk-run{background:var(--ok);border-radius:3px 0 0 3px;flex:none;}
+  .viz .rk-q{flex:1;position:relative;background:var(--rk-others);border-radius:0 3px 3px 0;}
+  .viz .rk-run:only-child{border-radius:3px;}
+  .viz .rk-q:first-child{border-radius:3px;}
+  .viz .rk-q i{position:absolute;top:0;bottom:0;background:var(--warn);}
+  .viz .rk-ends{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);}
+  .viz .rk-line{font-size:12px;color:var(--muted);margin-top:2px;}
   .viz .pies{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px 18px;margin:2px 0 4px;}
   .viz .pie{display:flex;gap:12px;align-items:center;min-width:0;}
   .viz .morepies{margin:2px 0 6px;border:1px dashed transparent;border-radius:6px;}
@@ -231,13 +248,19 @@
   .viz .pie svg{flex:none;}
   .viz .pie .pt{min-width:0;font-size:12px;color:var(--muted);line-height:1.55;}
   .viz .pie .pt b{color:var(--text);font-size:13px;}
-  .viz .pie .pt .pn{font-size:14px;}
+  .viz .pie .pt .pn{font-size:14px;cursor:help;border-bottom:1px dotted transparent;}
+  .viz .pie .pt .pn[data-tip]:hover{border-bottom-color:currentColor;}
   .viz .pie .pt .big{font-size:15px;font-weight:600;color:var(--text);}
   .viz .pie .pt .sm{font-size:11px;}
   .note{font-size:10.5px;color:var(--muted);margin-left:5px;font-weight:400;}
   .gold{color:var(--gold) !important;}
   .gold-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:9px;font-size:11px;font-weight:600;color:#1a1300;background:var(--gold);}
   .full-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:9px;font-size:11px;color:var(--muted);border:1px solid var(--border);}
+  .full-tag.tag-red{color:#fff;background:var(--bad);border-color:var(--bad);font-weight:600;}
+  .full-tag.tag-purple{color:#fff;background:var(--purple);border-color:var(--purple);font-weight:600;}
+  .h-purple{color:#c39bff !important;}
+  .h-orange{color:var(--orange) !important;}
+  .full-tag.tag-orange{color:#1a1000;background:var(--orange);border-color:var(--orange);font-weight:600;}
   @keyframes goldPulse{50%{opacity:.35;}}
   .viz .blink{animation:goldPulse 1.6s ease-in-out infinite;}
   .viz .legend i.blink{animation:goldPulse 1.6s ease-in-out infinite;}
@@ -407,7 +430,8 @@ const I18N = {
     no_dir: "目录不存在或没权限", no_files: "没有匹配的输出文件", n_files: n => `${n} 个文件`,
     details: "详情", hide_details: "收起详情", read_at: s => `读取于 ${s}`,
     ls_more: (n, k) => `\n…（共 ${n} 个，只显示最新的 ${k} 个）`,
-    need_2fa: "需要 2FA", stale_note: s => `下面是 ${s} 的旧数据`, never_fetched: `还没拉取过，点"立即刷新"`,
+    need_2fa: "需要 2FA", stale_note: s => `下面是 ${s} 的旧数据`,
+    ssh_fails: (n, f, k) => `ssh 连续失败 ${n} 次 · 24 小时内 ${f}/${k} 次失败`, ssh_fails_24: (f, k) => `24 小时内 ssh ${f}/${k} 次失败`, never_fetched: `还没拉取过，点"立即刷新"`,
     load_private_tip: "这个集群的 squeue 只能看到你自己的 job（PrivateData），没法统计全集群",
     load_tip: "所有用户在这个 QoS 上 运行 / 排队 的 job 数", load_off_tip: "这个集群没有开全集群统计（disable: [cluster_load]）",
     sub_full: "提交已满", run_full: "运行已满", hidden: "隐藏",
@@ -433,7 +457,8 @@ const I18N = {
     not_in_list: "这个 job 不在当前列表里（可能被筛选掉或超出历史窗口）",
     bg: "后台：", bg_working: "处理中", bg_steps: (d, n) => `（${d}/${n} 步）`, bg_more: n => ` · 还有 ${n} 个任务`,
     server_down: "连不上本机的 dashboard 服务",
-    al_never_run: "不会开始", al_held: "被挂起",
+    al_never_run: "不会开始", al_held: "被挂起", al_near_timeout: "快超时",
+    al_near_timeout_msg: "用了 90% 以上时限，后面没有续交的 job（链会断在这里）", min_left: n => `还剩 ${n} 分钟`,
     nr_dep: "（依赖的 job 失败 / 取消了，这个永远等不到；scancel 掉重交）",
     nr_time: "（申请的时长超过分区上限，scontrol update 改短或者换分区）",
     nr_nodes: "（节点数不在分区允许范围，或者要的节点下线了）",
@@ -521,6 +546,8 @@ const I18N = {
     c_pie_log: "扇区按对数比例（很小的部分也看得见），实际数字见右边和悬停提示", c_used_pct: "在用",
     c_free_use: "空着、我现在交就能用上（额度 − 我在跑的）", c_blocked: "空着、但我的额度不够用不上",
     c_gpus: "GPU", c_no_gpus: "还没有 GPU 占用数据（刷新一次后显示）", hr_unlimited: "没有上限", hr_left: (n, u) => `还能再用 ${n} ${u}`, hr_full: "额度用满",
+    hr_drain: h => `按上限跑完至少 ${h}`,
+    hr_drain_tip: "额度满了时按\"按上限满额跑，把我在跑 + 排队 + 等依赖的全部跑完至少要多久\"上色：≤ 1 天橙，3 天红，≥ 10 天紫，中间按天数的对数渐变（按时限算，偏保守）",
     hr_full_u: (l, u) => `已用满上限 ${l} ${u}`, hr_queued_full_u: (l, u) => `加上排队的会超过上限 ${l} ${u}`, u_jobs: "个 job",
     hr_line: (lab, r, w) => `${lab ? lab + "：" : ""}在跑 ${r} · 排队 ${w}`, hr_lt: (l, u) => `&lt; 上限 ${l} ${u}`, hr_ge: (l, u) => `≥ 上限 ${l} ${u}`,
     hr_mine_part: "我在这里", hr_tip: "金色 = 在跑的 + 真正在排队的（不算挂起 / 等依赖）还没用满这个 QoS（或分区 QoS）的个人上限，现在多交 job 有机会马上用上空着的资源",
@@ -532,7 +559,9 @@ const I18N = {
     c_part_tip: (p, a, i, o, tot, unit) => `${p}：${unit} ${a} 在用 · ${i} 空闲 · ${o} 宕机/维护 · 共 ${tot}`,
     c_queued: n => `全集群排队 ${n}`, c_mine: (r, p) => `我的 ${r} 跑 / ${p} 排`, c_wait: w => `预计等 ${w}`,
     c_no_nodes: "看不到节点占用", c_nodes: "节点", c_cpus: "CPU",
-    c_rank_head: "排位：你的 job 在队伍里的位置（左边先开始），下面是其他人 job 的优先级分布",
+    c_rank_head: "排位：按优先级排的队伍里你在第几（左边先开始）",
+    rk_front: "← 先开始", rk_back: "后开始 →",
+    rk_line: (a, u, p, m) => `前面还有 ${a} 个 job（${u} 个用户）· 你的优先级 ${p}，别人的中位数 ${m}`,
     c_rank_tip: (p, a, m, u, n) => `${p}：你最靠前的 job 排第 ${a} / ${m}，前面有 ${u} 个用户\n你在这里排队的 job：${n} 个`,
     c_hist_tip: (a, b, n) => `优先级 ${a} – ${b}：别人的 ${n} 个 job`, c_you_prio: p => `你的优先级 ${p}`,
     c_others_median: m => `别人的中位数 ${m}`,
@@ -606,7 +635,8 @@ const I18N = {
     no_dir: "Folder missing or no permission", no_files: "No matching output files", n_files: n => `${n} files`,
     details: "Details", hide_details: "Hide details", read_at: s => `read at ${s}`,
     ls_more: (n, k) => `\n… (${n} entries, showing the newest ${k})`,
-    need_2fa: "2FA needed", stale_note: s => `Showing old data from ${s}`, never_fetched: `Not fetched yet, click "Refresh"`,
+    need_2fa: "2FA needed", stale_note: s => `Showing old data from ${s}`,
+    ssh_fails: (n, f, k) => `ssh failed ${n} times in a row · ${f}/${k} failed in 24 h`, ssh_fails_24: (f, k) => `ssh ${f}/${k} failed in 24 h`, never_fetched: `Not fetched yet, click "Refresh"`,
     load_private_tip: "squeue on this cluster only shows your own jobs (PrivateData), so cluster-wide numbers are unavailable",
     load_tip: "Running / pending jobs of all users in this QoS", load_off_tip: "Cluster-wide counts are off for this cluster (disable: [cluster_load])",
     sub_full: "submit cap", run_full: "run cap", hidden: "hidden",
@@ -632,7 +662,8 @@ const I18N = {
     not_in_list: "This job isn't in the current list (filtered out or outside the history window)",
     bg: "Background: ", bg_working: "working", bg_steps: (d, n) => ` (${d}/${n} steps)`, bg_more: n => ` · ${n} more queued`,
     server_down: "Can't reach the local dashboard server",
-    al_never_run: "won't start", al_held: "held",
+    al_never_run: "won't start", al_held: "held", al_near_timeout: "near time limit",
+    al_near_timeout_msg: "over 90% of the time limit used and no follow-up job queued (the chain stops here)", min_left: n => `${n} min left`,
     nr_dep: "(a job it depends on failed / was cancelled; scancel and resubmit)",
     nr_time: "(time limit exceeds the partition's; shorten it with scontrol update or use another partition)",
     nr_nodes: "(node count outside the partition's limits, or required nodes are down)",
@@ -720,6 +751,8 @@ const I18N = {
     c_pie_log: "slices are log-scaled so tiny shares stay visible; real numbers on the right and on hover", c_used_pct: "in use",
     c_free_use: "idle, and I could use it now (my limit − my running)", c_blocked: "idle, but beyond my limit",
     c_gpus: "GPUs", c_no_gpus: "no GPU usage data yet (shows after the next refresh)", hr_unlimited: "no limit", hr_left: (n, u) => `${n} ${u} left`, hr_full: "limit reached",
+    hr_drain: h => `at least ${h} to clear at the limit`,
+    hr_drain_tip: "When the limit is reached, coloured by how long my running + queued + dependent jobs need at full limit: ≤ 1 day orange, 3 days red, ≥ 10 days purple, log-scale blend in between (from time limits, so an upper bound)",
     hr_full_u: (l, u) => `at limit ${l} ${u}`, hr_queued_full_u: (l, u) => `with queued jobs, over limit ${l} ${u}`, u_jobs: "jobs",
     hr_line: (lab, r, w) => `${lab ? lab + ": " : ""}running ${r} · waiting ${w}`, hr_lt: (l, u) => `&lt; limit ${l} ${u}`, hr_ge: (l, u) => `≥ limit ${l} ${u}`,
     hr_mine_part: "mine here", hr_tip: "Gold = running + genuinely queued (not held / on deps) is still under this QoS's (or partition QoS's) per-user limit, so submitting more could use idle resources right away",
@@ -731,7 +764,9 @@ const I18N = {
     c_part_tip: (p, a, i, o, tot, unit) => `${p}: ${unit} ${a} allocated · ${i} idle · ${o} down/drained · ${tot} total`,
     c_queued: n => `${n} queued (all users)`, c_mine: (r, p) => `mine ${r} run / ${p} queued`, c_wait: w => `wait ~${w}`,
     c_no_nodes: "node usage not visible", c_nodes: "nodes", c_cpus: "CPUs",
-    c_rank_head: "Position: where your jobs stand in the queue (left starts first); below, the priority spread of other users' jobs",
+    c_rank_head: "Position: where your jobs stand in the priority-ordered queue (left starts first)",
+    rk_front: "← starts first", rk_back: "starts later →",
+    rk_line: (a, u, p, m) => `${a} jobs ahead (${u} users) · your priority ${p}, others' median ${m}`,
     c_rank_tip: (p, a, m, u, n) => `${p}: your best job is #${a} of ${m}, ${u} users ahead\nYour jobs queued here: ${n}`,
     c_hist_tip: (a, b, n) => `priority ${a} – ${b}: ${n} jobs of other users`, c_you_prio: p => `your priority ${p}`,
     c_others_median: m => `others' median ${m}`,
@@ -940,15 +975,27 @@ function timeTicks(t0, t1, x, y, labelY){
   return out;
 }
 const vizTip = document.getElementById("vizTip");
-document.addEventListener("mousemove", e => {
-  const el = e.target.closest ? e.target.closest(".viz [data-tip]") : null;
+function showTip(el, x, y){
   if (!el){ vizTip.style.display = "none"; return; }
   vizTip.textContent = el.dataset.tip;
   vizTip.style.display = "block";
   const w = vizTip.offsetWidth, h = vizTip.offsetHeight;
-  vizTip.style.left = Math.max(8, Math.min(e.clientX + 14, innerWidth - w - 8)) + "px";
-  vizTip.style.top = (e.clientY + 18 + h > innerHeight ? e.clientY - h - 10 : e.clientY + 18) + "px";
+  vizTip.style.left = Math.max(8, Math.min(x + 14, innerWidth - w - 8)) + "px";
+  vizTip.style.top = (y + 18 + h > innerHeight ? y - h - 10 : y + 18) + "px";
+}
+let tipByTouch = false;
+document.addEventListener("mousemove", e => {
+  if (tipByTouch) return;  // 手机点了以后浏览器会补一个 mousemove，别马上又藏掉
+  showTip(e.target.closest ? e.target.closest(".viz [data-tip]") : null, e.clientX, e.clientY);
 });
+// 手机没有悬停：点一下饼图扇区 / 排位条就显示说明，点别处关掉
+document.addEventListener("touchstart", e => {
+  const el = e.target.closest ? e.target.closest(".viz [data-tip]") : null;
+  const p = e.touches[0];
+  tipByTouch = !!el;
+  showTip(el, p.clientX, p.clientY);
+}, {passive: true});
+document.addEventListener("scroll", () => { if (tipByTouch){ tipByTouch = false; showTip(null); } }, {passive: true});
 
 // 趋势数据（/api/trends）：预测 vs 实际、排队历史的图都用它；每次刷新后重新拿一次
 let trendsData = null, trendsFor = undefined, trendsLoading = false;
@@ -981,35 +1028,50 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     u.cpu += jobRes(j, "cpu"); u.node += jobRes(j, "node"); u.gpu += jobRes(j, "gpu");
   }
   const names = Object.keys(parts);
-  // 扇区按 log(1+x) 分角度：1000 多个节点里只占 1 个也看得见（实际数字在文字和提示里）
+  // 扇区角度：有的块至少占 min°（1000 个节点里只占 1 个也看得见），其余按实际比例分（实际数字在文字和提示里）
+  const minAngles = (vals, min) => {
+    const idx = vals.map((v, i) => i).filter(i => vals[i] > 0), out = vals.map(() => 0);
+    let fixed = new Set();
+    for (;;){  // 按比例分；不到 min 的定成 min，剩下的角度在其余块里重新按比例分，直到都够
+      const free = idx.filter(i => !fixed.has(i)), left = 360 - fixed.size * min;
+      const tot = free.reduce((a, i) => a + vals[i], 0) || 1;
+      let changed = false;
+      for (const i of free){
+        out[i] = left * vals[i] / tot;
+        if (out[i] < min){ fixed.add(i); changed = true; }
+      }
+      if (!changed || fixed.size === idx.length) break;
+    }
+    for (const i of fixed) out[i] = Math.min(min, 360 / idx.length);
+    return out;
+  };
   const R = 30, SW = 11, SZ = 2 * (R + SW / 2) + 4, CC = 2 * Math.PI * R;
   // free = 我现在交还能用上的（个人额度 − 我在跑的）：空闲里这一段金色闪烁，剩下的灰色 = 交了也用不上
-  const donut = (name, n, unit, mine, free) => {
+  const donut = (name, n, unit, mine, free, pctColor) => {
     const others = Math.max(n.alloc - mine, 0), m = Math.min(mine, n.alloc), gold = Math.min(n.idle, free);
     // 从 12 点顺时针：我在跑的（绿）→ 空闲（一整段：灰色底上从头填金色 = 我还能用上的，剩下灰色 = 超出额度）
-    // → 别人在用（蓝）→ 宕机 / drain（红）
-    const segs = [[m, "var(--ok)", t("c_mine_use")], [n.idle, "var(--c-idle)", t("c_blocked"), "idle"],
-                  [others, "var(--c1)", t("c_others_use")], [n.other || 0, "var(--bad)", t("c_down")]].filter(x => x[0] > 0);
-    const wsum = segs.reduce((a, x) => a + Math.log1p(x[0]), 0) || 1;
-    const gap = segs.length > 1 ? 2 : 0, cxy = SZ / 2;
+    // → 别人在用（蓝）→ 宕机 / drain（红）。金色和灰色在角度分配时各算一块，画的时候连成一段
+    const vals = [m, gold, n.idle - gold, others, n.other || 0];
+    const deg = minAngles(vals, 30);  // 每块（有的话）至少 30°，其余按实际比例
+    const gap = vals.filter(v => v > 0).length > 1 ? 2 : 0, cxy = SZ / 2;
+    const L_ = d => d / 360 * CC;
     const arc = (len, off, col, tipS, cls) => `<circle${cls ? ` class="${cls}"` : ""} cx="${cxy}" cy="${cxy}" r="${R}" fill="none" stroke="${col}" stroke-width="${SW}"`
       + ` stroke-dasharray="${Math.max(len, 1.5)} ${CC}" stroke-dashoffset="${-off}" transform="rotate(-90 ${cxy} ${cxy})"${tip(tipS)}/>`;
     let off = 0, arcs = "";
-    for (const [v, col, lab, kind] of segs){
-      const len = Math.log1p(v) / wsum * CC, L = Math.max(len - gap, 1.5);
-      if (kind === "idle"){
-        // 金色占这段多少也按对数（很少的可用也看得见），中间不留缝，像进度条往里填
-        const gl = gold > 0 ? L * Math.log1p(gold) / Math.log1p(v) : 0;
-        // 灰色底总是画（金色闪烁时透出来的是它），提示是超出额度的那部分；全部能用时提示同金色
-        arcs += arc(L, off, col, gold < v ? t("c_pie_tip", name, t("c_blocked"), v - gold, n.total, unit)
-                                          : t("c_pie_tip", name, t("c_free_use"), gold, n.total, unit));
-        if (gl) arcs += arc(gl, off, "var(--gold)", t("c_pie_tip", name, t("c_free_use"), gold, n.total, unit), "blink");
-      } else arcs += arc(L, off, col, t("c_pie_tip", name, lab, v, n.total, unit));
-      off += len;
+    if (deg[0]){ arcs += arc(L_(deg[0]) - gap, off, "var(--ok)", t("c_pie_tip", name, t("c_mine_use"), m, n.total, unit)); off += L_(deg[0]); }
+    if (deg[1] + deg[2]){
+      // 空闲：灰色底整段（金色闪烁时透出来的是它），金色从头盖上去，中间不留缝，像进度条往里填
+      const len = L_(deg[1] + deg[2]) - gap;
+      arcs += arc(len, off, "var(--c-idle)", deg[2] ? t("c_pie_tip", name, t("c_blocked"), n.idle - gold, n.total, unit)
+                                                     : t("c_pie_tip", name, t("c_free_use"), gold, n.total, unit));
+      if (deg[1]) arcs += arc(deg[2] ? L_(deg[1]) : len, off, "var(--gold)", t("c_pie_tip", name, t("c_free_use"), gold, n.total, unit), "blink");
+      off += L_(deg[1] + deg[2]);
     }
+    if (deg[3]){ arcs += arc(L_(deg[3]) - gap, off, "var(--c1)", t("c_pie_tip", name, t("c_others_use"), others, n.total, unit)); off += L_(deg[3]); }
+    if (deg[4]){ arcs += arc(L_(deg[4]) - gap, off, "var(--bad)", t("c_pie_tip", name, t("c_down"), n.other, n.total, unit)); off += L_(deg[4]); }
     const pct = n.total ? Math.round(n.alloc / n.total * 100) : 0;
     return svg(SZ, SZ, arcs
-      + `<text x="${cxy}" y="${cxy + 3}" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:600">${pct}%</text>`
+      + `<text x="${cxy}" y="${cxy + 3}" text-anchor="middle" style="fill:${pctColor || "var(--text)"};font-size:15px;font-weight:600">${pct}%</text>`
       + `<text x="${cxy}" y="${cxy + 15}" text-anchor="middle" style="font-size:10px">${esc(t("c_used_pct"))}</text>`);
   };
   // 显示还是收进"更多"：config 里 show_partitions / fold_partitions 写了就按写的（网页上拖动会写进去），
@@ -1036,17 +1098,20 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     const bits = [];
     if (p.all_pending !== undefined && p.all_pending !== null && !c.load_private) bits.push(t("c_queued", p.all_pending));
     if (a.ml) bits.push(t("c_wait", fmtH(a.ml.wait[1])));
-    let pie, useLine = "", hrLine = "", tag = "";
+    let pie, useLine = "", hrLine = "", nameTip = "", hcol = "";
     if (h){
       anyGold = anyGold || h.gold;
-      tag = `<span class="${h.gold ? "gold-tag" : "full-tag"}" title="${esc(t("hr_tip"))}">${esc(h.label)}</span><span class="note${h.gold ? " gold" : ""}">${esc(hrNote(h, unitLabel))}</span>`;
+      // 分区名和圆环中间的百分比按积压上色（额度没满金色，满了橙 → 红 → 紫）；QoS 名和额度备注
+      // 不常驻，鼠标放在分区名上（手机上点一下）才显示
+      hcol = hrLevel(h) === "gold" ? "var(--gold)" : drainColor(h).text;
+      nameTip = `${h.label}：${hrNote(h, unitLabel)}\n\n${t("hr_tip")}\n${t("hr_drain_tip")}`;
       hrLine = `<div>${t("hr_line", h.unlimited ? esc(t("hr_mine_part")) : "", `<span class="big n-r">${h.run}</span>`, `<span class="big ${h.wait ? "n-pd" : ""}">${h.wait}</span>`)}`
         + (h.unlimited ? ` ${esc(unitLabel)}` : ` <span class="${h.gold ? "gold" : ""}">${(h.run + h.wait < h.lim ? t("hr_lt", `<span class="big${h.gold ? " gold" : ""}">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))) : t("hr_ge", `<span class="big">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))))}</span>`) + `</div>`;
     }
     if (n){
       anyPie = true;
       const mine = mu[unit];
-      pie = donut(name, n, unitLabel, mine, h ? h.free : 0);
+      pie = donut(name, n, unitLabel, mine, h ? h.free : 0, hcol);
       useLine = `<div class="sm">${esc(t("c_use_line", Math.min(mine, n.alloc), n.alloc, n.total, unitLabel))}${n.other ? ` · <span class="n-never">${esc(t("c_down"))} ${n.other}</span>` : ""}</div>`;
     } else {
       pie = svg(SZ, SZ, `<circle cx="${SZ / 2}" cy="${SZ / 2}" r="${R}" fill="none" stroke="var(--c-idle)" stroke-width="${SW}" stroke-dasharray="4 3"`
@@ -1056,7 +1121,7 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     const pkey = c.name + "|" + name, folded = !shownOf(name);
     return `<div class="pie" draggable="true" data-pie="${esc(pkey)}">`
       + `<button class="pie-mv" data-pie-move="${esc(pkey)}" data-to="${folded ? "show" : "fold"}" title="${esc(t(folded ? "pie_to_show" : "pie_to_fold"))}">${folded ? "↑" : "↓"}</button>`
-      + `${pie}<div class="pt"><div><b class="pn">${esc(name)}</b>${tag}</div>${hrLine}<div class="sm">${jobLine}</div>${useLine}`
+      + `${pie}<div class="pt"><div><b class="pn"${hcol ? ` style="color:${hcol}"` : ""}${nameTip ? tip(nameTip) : ""}>${esc(name)}</b></div>${hrLine}<div class="sm">${jobLine}</div>${useLine}`
       + `${bits.length ? `<div class="sm">${esc(bits.join(" · "))}</div>` : ""}</div></div>`;
   });
   const isUsed = names.map(shownOf);
@@ -1067,61 +1132,32 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     + `<span class="tri">▶</span> ${esc(t("more_pies", nMore))}<span class="note">${esc(nMore ? names.filter((_, i) => !isUsed[i]).join(", ") : t("more_drop_hint"))}</span></div>`
     + (moreOpen && nMore ? `<div class="pies">${tiles.filter((_, i) => !isUsed[i]).join("")}</div>` : "") + `</div>`;
   let out = names.length ? `<div class="pies" data-drop="show" data-cluster="${esc(c.name)}">${tiles.filter((_, i) => isUsed[i]).join("")}</div>` + moreHtml
-      + (anyPie ? legend([["", "background:var(--ok)", t("c_mine_use")], ["blink", "background:var(--gold)", t("c_free_use")],
-                          ["", "background:var(--c-idle);outline:1px solid var(--border)", t("c_blocked")],
-                          ["", "background:var(--c1)", t("c_others_use")], ["", "background:var(--bad)", t("c_down")]])
-        + `<div class="note" style="margin:-4px 0 4px 0">${esc(t("c_pie_log"))}</div>` : "")
+    // 饼图不写图例：鼠标放上去（手机上点一下）每块都有说明
     : `<div class="empty">${t("no_qos")}</div>`;
-  // 排位：一条“队伍”（最前面绿色 = 我在跑的，后面是排队的，蓝线 = 我的）+ 别人优先级的直方图（我的优先级在哪）
+  // 排位：每个分区一条"队伍"（左边先开始）：绿 = 我在跑的，黄 = 我排队的 job 在队伍里的位置，蓝 = 别人排队的；
+  // 用普通 HTML 画（不是缩放的 SVG），手机上字也是正常大小
   const load = pn => ((rankBy[pn] || {}).n || 0) + (runBy[pn] || 0);
   const pnames = [...new Set([...Object.keys(rankBy), ...Object.keys(runBy)])].sort((a, b) => load(b) - load(a));
   if (pnames.length){
-    let rb = "", ry = 0;
-    for (const pn of pnames){
+    const rows = pnames.map(pn => {
       const r = rankBy[pn], nr = runBy[pn] || 0, st = fsParts[pn] || {};
       const q = (st.competing || 0) + (r ? 1 : 0);  // 队伍长度：别人的 + 我最靠前的那个
-      rb += `<text class="lab" x="${LX}" y="${ry + 12}">${esc(pn)}</text>`;
-      if (r){
-        const cls = st.competing ? rankCls(r.best.ahead, q) : "h-ok", col = cls === "h-ok" ? "var(--ok)" : cls === "h-mid" ? "var(--warn)" : "var(--bad)";
-        rb += `<text x="${LX}" y="${ry + 27}" style="fill:${col};font-weight:600">#${r.best.ahead + 1} / ${q}</text>`;
-      }
       const a = parts[pn];  // 和上面饼图旁边同一个数（不含等依赖 / 挂起 / 不会开始的）
-      rb += `<text x="${LX}" y="${ry + (r ? 42 : 27)}">${esc(t("c_mine", a ? a.r : nr, a ? a.p - a.d - a.h - a.nv : r ? r.n : 0))}</text>`;
-      // 绿色段按“在跑的 + 排队的”比例画，至少 3px 看得见；没人排队就整条绿
-      const gw = !nr ? 0 : !q ? BW : Math.min(Math.max(BW * nr / (nr + q), 3), BW - 8);
-      if (gw) rb += `<rect x="${BX}" y="${ry + 3}" width="${gw}" height="11" rx="2" fill="var(--ok)"${tip(t("c_run_tip", pn, nr))}/>`;
-      if (q){
-        const qx0 = BX + gw + (gw ? 2 : 0), qw = BX + BW - qx0, x = lin(0, q, qx0, BX + BW);
-        const qtip = r ? t("c_rank_tip", pn, r.best.ahead + 1, q, r.best.users_ahead, r.n) : t("c_queue_tip", pn, q);
-        rb += `<rect x="${qx0}" y="${ry + 3}" width="${qw}" height="11" rx="2" fill="var(--c-other)"${tip(qtip)}/>`;
-        if (r) for (const ah of r.aheads) rb += `<rect x="${x(ah)}" y="${ry + 3}" width="${Math.max(qw / q, 1.5)}" height="11" fill="var(--c1)" pointer-events="none"/>`;
-      }
-      // 直方图
-      const hst = r && st.competing ? st.hist : null;
-      if (hst){
-        const lo = Math.min(hst.edges[0], r.lo), hi = Math.max(hst.edges[hst.edges.length - 1], r.hi);
-        const hx = logS(Math.max(lo, 1), Math.max(hi, 2), BX, BX + BW), cmax = Math.max(...hst.counts, 1), HY = ry + 20, HH = 34;
-        hst.counts.forEach((n, k) => {
-          if (!n) return;
-          const x0 = hx(hst.edges[k]), x1 = hx(hst.edges[k + 1]), hgt = Math.max(n / cmax * HH, 1.5);
-          rb += `<rect x="${x0 + 0.5}" y="${HY + HH - hgt}" width="${Math.max(x1 - x0 - 1, 1)}" height="${hgt}" fill="#56607a"${tip(t("c_hist_tip", kFmt(hst.edges[k]), kFmt(hst.edges[k + 1]), n))}/>`;
-        });
-        const xm = hx(st.median);
-        rb += `<line x1="${xm}" x2="${xm}" y1="${HY - 2}" y2="${HY + HH}" stroke="var(--muted)" stroke-dasharray="3 3"${tip(t("c_others_median", kFmt(st.median)))}/>`;
-        for (const v of new Set([r.lo, r.hi])){
-          const xv = hx(v);
-          rb += `<line x1="${xv}" x2="${xv}" y1="${HY - 4}" y2="${HY + HH}" stroke="var(--c1)" stroke-width="2"${tip(t("c_you_prio", kFmt(v)))}/>`;
-        }
-        rb += `<text x="${TX}" y="${ry + 12}">${esc(t("c_you_prio", kFmt(r.lo) + (kFmt(r.hi) !== kFmt(r.lo) ? "–" + kFmt(r.hi) : "")))}</text>`
-          + `<text x="${TX}" y="${ry + 27}">${esc(t("c_others_median", kFmt(st.median)))}</text>`;
-        ry += 62;
-      } else {
-        rb += `<text x="${TX}" y="${ry + 12}">${esc(r ? (st.competing ? "" : t("rank_alone", pn, r.n)) : t("c_run_only", nr, st.competing || 0))}</text>`;
-        ry += r ? 50 : 36;
-      }
-    }
-    out += `<div class="sub">${esc(t("c_rank_head"))}</div>` + svg(W, ry, rb, true)
-      + legend([["", "background:var(--ok)", t("c_leg_run")], ["", "background:var(--c1)", t("c_leg_mine")], ["", "background:var(--c-other)", t("c_leg_others")]]);
+      const cls = r && st.competing ? rankCls(r.best.ahead, q) : "h-ok";
+      const pos = r ? `<span class="rk-pos ${cls}">#${r.best.ahead + 1}<span class="rk-of"> / ${q}</span></span>` : "";
+      const runW = !nr ? 0 : !q ? 100 : Math.min(Math.max(100 * nr / (nr + q), 4), 90);
+      const qtip = r ? t("c_rank_tip", pn, r.best.ahead + 1, q, r.best.users_ahead, r.n) : t("c_queue_tip", pn, q);
+      const ticks = r ? r.aheads.map(ah => `<i style="left:${(100 * ah / q).toFixed(2)}%;width:max(3px,${(100 / q).toFixed(2)}%)"></i>`).join("") : "";
+      const bar = `<div class="rk-bar">${runW ? `<div class="rk-run" style="width:${runW}%"${tip(t("c_run_tip", pn, nr))}></div>` : ""}`
+        + (q ? `<div class="rk-q"${tip(qtip)}>${ticks}</div>` : "") + `</div>`;
+      const line = r && st.competing ? t("rk_line", r.best.ahead, r.best.users_ahead, kFmt(r.lo) + (kFmt(r.hi) !== kFmt(r.lo) ? "–" + kFmt(r.hi) : ""), kFmt(st.median))
+        : r ? t("rank_alone", pn, r.n) : t("c_run_only", nr, st.competing || 0);
+      return `<div class="rk"><div class="rk-h"><b>${esc(pn)}</b>${pos}<span class="muted">${esc(t("c_mine", a ? a.r : nr, a ? a.p - a.d - a.h - a.nv : r ? r.n : 0))}</span></div>`
+        + bar + (q ? `<div class="rk-ends"><span>${esc(t("rk_front"))}</span><span>${esc(t("rk_back"))}</span></div>` : "")
+        + `<div class="rk-line">${esc(line)}</div></div>`;
+    });
+    out += `<div class="sub">${esc(t("c_rank_head"))}</div>` + rows.join("")
+      + legend([["", "background:var(--ok)", t("c_leg_run")], ["", "background:var(--warn)", t("c_leg_mine")], ["", "background:var(--rk-others)", t("c_leg_others")]]);
   }
   return `<div class="viz">${out}</div>`;
 }
@@ -1614,7 +1650,9 @@ function headroom(c, qname, pname, unit){
   const inPart = j => (j.partition || "").split(",").includes(pname);
   const sum = (js, f) => js.reduce((a, j) => a + f(j), 0);
   const cons = [];
-  const add = (label, lims, js) => {
+  // 等依赖的（链后面的）迟早也要占这个额度：算"跑完要多久"时也算上（挂起 / 不会开始的不算）
+  const later = (lastData.jobs || []).filter(j => j.cluster === c.name && dispState(j) === "DEPEND");
+  const add = (label, lims, js, deps) => {
     const run = js.filter(j => ACTIVE.has(j.state)), wait = js.filter(j => !ACTIVE.has(j.state));
     const res = sum(js, j => jobRes(j, unit));
     for (const ukey of [unit, ...["cpu", "gpu", "node", "job"].filter(k => k !== unit)]){
@@ -1622,6 +1660,10 @@ function headroom(c, qname, pname, unit){
       if (!lim) continue;
       const f = ukey === "job" ? jobCnt : j => jobRes(j, ukey);
       const k = {label, ukey, lim, run: sum(run, f), wait: sum(wait, f)};
+      // 按这个上限满额跑，把我手上的全部跑完至少要多久（小时）：在跑的还剩的时间 + 排队的时限，× 占用，÷ 上限。
+      // 用时限（不是实际用时）算，所以是偏保守的上界；和别人排多少队无关
+      const tlH = j => durH(j.time_limit) || 24;
+      k.drainH = (sum(run, j => f(j) * Math.max(tlH(j) - (durH(j.time_used) || 0), 0)) + sum(wait.concat(deps), j => f(j) * tlH(j))) / lim;
       // 换算成饼图单位：这一项还剩多少 × 我这些 job 里每 1 单位这一项对应多少饼图单位（我没有 job 用这一项就没法换算，不限制）
       const tot = sum(js, f);
       k.free = Math.max(lim - k.run, 0) * (ukey === unit ? 1 : tot ? res / tot : Infinity);
@@ -1630,8 +1672,8 @@ function headroom(c, qname, pname, unit){
   };
   const qjobs = mine.filter(j => j.qos === qname);
   const lims = x => ({...parseTres(x.max_tres_pu), job: parseInt(x.max_jobs_pu, 10) || 0});
-  add(`${c.qos_label || "QoS"} ${qname}`, lims(q), qjobs);
-  if (pname && p.part_qos_limits) add(p.part_qos, lims(p.part_qos_limits), mine.filter(inPart));
+  add(`${c.qos_label || "QoS"} ${qname}`, lims(q), qjobs, later.filter(j => j.qos === qname));
+  if (pname && p.part_qos_limits) add(p.part_qos, lims(p.part_qos_limits), mine.filter(inPart), later.filter(inPart));
   const here = pname ? qjobs.filter(inPart) : qjobs;
   if (!cons.length){
     return {label: `${c.qos_label || "QoS"} ${qname}`, unlimited: true, ukey: unit,
@@ -1644,13 +1686,43 @@ function headroom(c, qname, pname, unit){
   const frac = k => (k.run + k.wait) / k.lim;
   const b = cons.reduce((x, y) => (frac(y) > frac(x) || (frac(y) === frac(x) && prio(y) > prio(x)) ? y : x));
   return {...b, unlimited: false, free: Math.min(...cons.map(k => k.free)),
-          gold: cons.every(k => k.run + k.wait < k.lim), nMine: qjobs.length};
+          gold: cons.every(k => k.run + k.wait < k.lim), nMine: qjobs.length,
+          drainH: Math.max(...cons.map(k => k.drainH))};
 }
+// 额度的颜色：金 = 没用满、现在交能跑；额度满了按"按上限跑完要多久"：橙 < 3 天 ≤ 红 < 10 天 ≤ 紫（config 可改）
+function hrLevel(h){
+  if (!h || h.gold) return "gold";
+  const st = (lastData && lastData.settings) || {}, d = (h.drainH || 0) / 24;
+  return d >= (st.drain_bad_days ?? 10) ? "purple" : d >= (st.drain_warn_days ?? 3) ? "red" : "full";
+}
+const HR_TAG = {gold: "gold-tag", full: "full-tag tag-orange", red: "full-tag tag-red", purple: "full-tag tag-purple"};
+const HR_TXT = {gold: "gold", full: "h-orange", red: "h-bad", purple: "h-purple"};
+// 额度满了时的颜色按"跑完要几天"在对数刻度上连续变：≤ 1 天橙 → 3 天红 → ≥ 10 天紫（3 / 10 跟着 config 的阈值）
+function drainColor(h){
+  const st = (lastData && lastData.settings) || {}, warn = st.drain_warn_days ?? 3, bad = st.drain_bad_days ?? 10;
+  const stops = [[1, [230, 126, 34]], [warn, [231, 76, 60]], [bad, [142, 68, 173]]];
+  const d = Math.max((h.drainH || 0) / 24, 1e-3), x = Math.log(d);
+  let c = stops[stops.length - 1][1];
+  if (x <= Math.log(stops[0][0])) c = stops[0][1];
+  else for (let i = 1; i < stops.length; i++){
+    if (x <= Math.log(stops[i][0])){
+      const f = (x - Math.log(stops[i - 1][0])) / (Math.log(stops[i][0]) - Math.log(stops[i - 1][0]));
+      c = stops[i - 1][1].map((v, k) => Math.round(v + f * (stops[i][1][k] - v)));
+      break;
+    }
+  }
+  const lum = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+  return {bg: `rgb(${c.join(",")})`, fg: lum > 0.55 ? "#1a1000" : "#fff", text: `rgb(${c.map(v => Math.round(v + (255 - v) * 0.25)).join(",")})`};
+}
+// QoS 标签 / 备注 / 名字的样式：金色用 class；满了用上面的渐变色（inline style）
+const hrTagAttr = h => hrLevel(h) === "gold" ? `class="gold-tag"` : (c => `class="full-tag" style="background:${c.bg};border-color:${c.bg};color:${c.fg};font-weight:600"`)(drainColor(h));
+const hrTxtAttr = (h, extra = "") => hrLevel(h) === "gold" ? `class="${extra} gold"` : `class="${extra}" style="color:${drainColor(h).text}"`;
 const ukeyLabel = (h, unitLabel) => ({job: t("u_jobs"), node: t("c_nodes"), cpu: t("c_cpus"), gpu: t("c_gpus")})[h.ukey] || unitLabel;
 // 金色 QoS 名旁边的小备注
 function hrNote(h, unitLabel){
   if (h.gold) return h.unlimited ? t("hr_unlimited") : t("hr_left", h.lim - h.run - h.wait, ukeyLabel(h, unitLabel));
-  return h.run >= h.lim ? t("hr_full_u", h.lim, ukeyLabel(h, unitLabel)) : t("hr_queued_full_u", h.lim, ukeyLabel(h, unitLabel));
+  return (h.run >= h.lim ? t("hr_full_u", h.lim, ukeyLabel(h, unitLabel)) : t("hr_queued_full_u", h.lim, ukeyLabel(h, unitLabel)))
+    + (h.drainH ? " · " + t("hr_drain", fmtH(h.drainH)) : "");
 }
 const pairCell = (r, m) => {
   const pd = r[m + "_pending"], dep = r[m + "_dep"] || 0, depRun = r[m + "_dep_run"] || 0;
@@ -1683,7 +1755,10 @@ function overviewCard(c){
   const authTag = c.need_input ? `<span class="tag auth">${t("need_2fa")}</span>` : "";
   if (c.never) return `<div class="card"><div class="card-h"><span class="dot" style="--c:#4a5063"></span>${esc(c.name)}</div><div class="card-err" style="color:var(--muted)">${t("never_fetched")}</div></div>`;
   const errHtml = c.ok ? "" : `<div class="card-err">${esc(tr(c.error) || "error")}</div>`
-    + (c.stale_since ? `<div class="stale-note">${t("stale_note", localTime(c.stale_since))}</div>` : "");
+    + (c.stale_since ? `<div class="stale-note">${t("stale_note", localTime(c.stale_since))}</div>` : "")
+    // ssh 失败记录：连续失败时写在旧数据提示下面；成功了但 24 小时内失败过的也提一句
+    + (c.ssh && c.ssh.fail_streak ? `<div class="stale-note">${esc(t("ssh_fails", c.ssh.fail_streak, c.ssh.fails_24h, c.ssh.tries_24h))}</div>`
+       : c.ssh && c.ssh.fails_24h ? `<div class="stale-note" style="color:var(--muted)">${esc(t("ssh_fails_24", c.ssh.fails_24h, c.ssh.tries_24h))}</div>` : "");
   if (!c.ok && !c.stale_since) return `<div class="card"><div class="card-h">${dot}${esc(c.name)}${authTag}</div>${errHtml}</div>`;
   const ov = c.overview || {groups: (c.qos || []).map(q => ({qos: q.name, children: []})), other: [], partitions: {}, part_info: false};
   const qrow = Object.fromEntries((c.qos || []).map(q => [q.name, q]));
@@ -1779,10 +1854,11 @@ function overviewCard(c){
       + (subfull ? `<span class="tag subfull">${t("sub_full")}</span>` : full ? `<span class="tag full">${t("run_full")}</span>` : "");
     // 个人额度还没用满（或没有上限）：QoS 名标金色 + 小备注；有 GPU 上限的按 GPU 算
     const hUnit = parseTres(q.max_tres_pu).gpu !== undefined ? "gpu" : "cpu", hq = headroom(c, q.name, null, hUnit);
-    const hrHtml = `<span class="note${hq.gold ? " gold" : ""}" title="${esc(t("hr_tip"))}">${esc(hrNote(hq, t(hUnit === "gpu" ? "c_gpus" : "c_cpus")))}</span>`;
+    const hlv = hrLevel(hq);
+    const hrHtml = `<span ${hrTxtAttr(hq, "note")} title="${esc(t("hr_tip") + "\n" + t("hr_drain_tip"))}">${esc(hrNote(hq, t(hUnit === "gpu" ? "c_gpus" : "c_cpus")))}</span>`;
     rows.push(`<tr class="lvl0 ${open ? "open" : ""} ${filters.qos === key ? "sel" : ""} ${subfull ? "subfull" : full ? "full" : ""} ${idle ? "idle" : ""}" data-qos="${esc(key)}">
       <td class="tog" ${shown.length ? `data-tree="${esc(key)}" title="${esc(t("n_parts", shown.length))}"` : ""}>${shown.length ? `<span class="tri">▶</span>` : ""}</td>
-      <td class="qname"><span class="${hq.gold ? "gold" : ""}">${esc(q.name)}</span>${hrHtml}${tags}${q.note ? `<span class="note">${esc(q.note)}</span>` : ""}${!open && shown.length ? `<span class="count">${esc(shown.map(x => x.name).join(", "))}</span>` : ""}</td>
+      <td class="qname"><span ${hrTxtAttr(hq)}>${esc(q.name)}</span>${hrHtml}${tags}${q.note ? `<span class="note">${esc(q.note)}</span>` : ""}${!open && shown.length ? `<span class="count">${esc(shown.map(x => x.name).join(", "))}</span>` : ""}</td>
       <td class="mine">${pairCell(q, "mine")}</td>
       ${col.rank ? "<td></td>" : ""}
       ${allCell(q)}
@@ -1905,6 +1981,8 @@ function renderAlerts(){
   const limitFiles = (lastData.settings || {}).dir_files_warn || 50;
   const item = a => a.type === "never_run"
     ? `<div class="ai">${a.held ? `<span class="k held">${t("al_held")}</span>` : `<span class="k big">${t("al_never_run")}</span>`}<b>${esc(a.cluster)}</b> ${esc(a.reason)}${NEVER_TIP[a.reason] ? ` <span class="muted">${t(NEVER_TIP[a.reason])}</span>` : ""}: ${jobLinks(a)}${a.stale ? ` <span class="muted">${t("al_stale")}</span>` : ""}${a.release ? ` <span class="muted">${t("al_release")}</span><span class="cmd" data-copy="${esc(a.release)}" data-copy-kind="cmd" title="${esc(t("al_release_tip"))}">${esc(a.release)}</span>` : ""}</div>`
+    : a.type === "near_timeout"
+    ? `<div class="ai"><span class="k big">${t("al_near_timeout")}</span><b>${esc(a.cluster)}</b> ${t("al_near_timeout_msg")}: ${a.detail.slice(0, 8).map(x => `<a data-jump="${esc(a.cluster + ":" + x.id)}">#${esc(x.id)}</a> <span class="muted">${esc(t("min_left", x.left_min))}</span>`).join(" ")}${a.detail.length > 8 ? t("and_n", a.detail.length) : ""}${a.stale ? ` <span class="muted">${t("al_stale")}</span>` : ""}</div>`
     : a.type === "slow_loop"
     ? `<div class="ai"><span class="k big">${t("al_slow_loop")}</span><b>${esc(a.cluster)}</b> ${esc(tr(a.reason))}: ${jobLinks(a)} ${path(a)}</div>`
     : a.type === "waitlog_full"
@@ -2453,6 +2531,8 @@ async function tick(){
 }
 function kick(){ clearTimeout(tickTimer); tickTimer = setTimeout(tick, 150); }
 
+// 能装成应用（PWA）：只在 https / localhost 下才注册得上 service worker
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 applyStatic();
 renderFilters();
 renderUpdated();

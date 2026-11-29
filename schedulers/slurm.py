@@ -26,8 +26,9 @@ SQUEUE_FIELDS = [
     "workdir",
     "priority",
     "dependency",
+    "min_memory",
 ]
-SQUEUE_FORMAT = "%i|%P|%j|%u|%T|%M|%l|%D|%R|%q|%V|%S|%C|%b|%Z|%Q|%E"
+SQUEUE_FORMAT = "%i|%P|%j|%u|%T|%M|%l|%D|%R|%q|%V|%S|%C|%b|%Z|%Q|%E|%m"
 
 SACCT_FIELDS = [
     "jobid",
@@ -80,6 +81,9 @@ class Slurm(Scheduler):
         if self.has("history"):
             steps.append(("SACCT", f"sacct -X --starttime=now-{want['history_hours']}hours "
                                    f"-o {SACCT_FORMAT} --parsable2 --noheader"))
+            # 资源效率：TotalCPU 在 job 那一行，内存峰值 MaxRSS 只在 .batch 等 step 行里，所以这条不加 -X
+            steps.append(("SACCT_EFF", f"sacct --starttime=now-{want['history_hours']}hours "
+                                       "-o JobID,TotalCPU,MaxRSS,AllocCPUS --parsable2 --noheader"))
         if want.get("load"):
             # 全集群（所有用户）每个 QoS × 分区的 running/pending 数，用来判断哪里比较空。
             # -r：排队中的 array 每个 task 一行（不加的话 123_[1-1000] 只算 1 个）
@@ -90,7 +94,9 @@ class Slurm(Scheduler):
             # 每个分区允许哪些 QoS、分区自己的 QoS、总节点/核数（有的集群不让 sinfo，但让 scontrol）
             steps.append(("PINFO", "scontrol show partition -o"))
             # 每个节点的 GPU 总数 / 已用 / 状态（饼图里 GPU 分区按卡数算）；':0|' = 不截断、用 | 分隔
-            steps.append(("PGPU", "sinfo -h -N -O 'NodeList:0|,Partition:0|,Gres:0|,GresUsed:0|,StateCompact:0'"))
+            steps.append(("PGPU", "sinfo -h -N -O 'NodeList:0|,Partition:0|,Gres:0|,GresUsed:0|,StateCompact:0|,CPUsState:0'"))
+            # 调度器：回填每轮测到第几个 job、队列多长（排得太后面的 job 回填根本轮不到）
+            steps.append(("SDIAG", "sdiag 2>/dev/null | grep -E 'Last depth cycle|Last queue length'"))
         if want.get("qos_info"):
             steps.append(("ASSOC", "sacctmgr -nP show assoc user=$USER format=qos"))
             steps.append(("QOS", f"sacctmgr -nP show qos format={QOS_LIMIT_FORMAT}"))
@@ -110,7 +116,7 @@ class Slurm(Scheduler):
 
     def optional_sections(self):
         # 比如 bluebear：sinfo 报 slurm_load_node: Access/permission denied
-        return {"PART", "PINFO", "PGPU", "SSHARE", "SPRIO_W", "SPRIO", "PDREASON"}
+        return {"PART", "PINFO", "PGPU", "SDIAG", "SACCT_EFF", "SSHARE", "SPRIO_W", "SPRIO", "PDREASON"}
 
     def parse_jobs(self, sections, prev_jobs):
         name = self.cluster["name"]
@@ -128,7 +134,21 @@ class Slurm(Scheduler):
             rec["live"] = jid in active
             rec.setdefault("deps", [])
             jobs[jid] = rec
+        apply_efficiency(jobs, sections.get("SACCT_EFF", []))
         return jobs
+
+    def parse_sched_stats(self, sections):
+        """sdiag：{"bf_depth": 回填上一轮测了几个 job, "bf_depth_try": ..., "queue_len": 队列长度}"""
+        out, seen_bf = {}, False
+        for line in sections.get("SDIAG", []):
+            m = re.search(r"Last (depth cycle(?: \(try sched\))?|queue length):\s*(\d+)", line)
+            if not m:
+                continue
+            k = {"depth cycle": "bf_depth", "depth cycle (try sched)": "bf_depth_try"}.get(m.group(1), "queue_len")
+            if k == "queue_len" and "queue_len" in out:
+                k = "bf_queue_len"  # 第二个 queue length 在 Backfilling stats 里
+            out[k] = int(m.group(2))
+        return out or None
 
     def parse_load(self, sections):
         """'  3506 freecpu|cpu|PENDING' -> {"freecpu": {"running": 0, "pending": 3506}}"""
@@ -153,6 +173,7 @@ class Slurm(Scheduler):
                 "nodes": {"total": int(kv["TotalNodes"])} if kv.get("TotalNodes", "").isdigit() else None,
                 "cpus": {"total": int(kv["TotalCPUs"])} if kv.get("TotalCPUs", "").isdigit() else None,
                 "allow_qos": None if allow in ("ALL", "") else allow.split(","),
+                "allow_accounts": None if kv.get("AllowAccounts", "ALL") in ("ALL", "") else kv["AllowAccounts"].split(","),
                 "deny_qos": [] if kv.get("DenyQos", "") in ("", "(null)") else kv["DenyQos"].split(","),
                 "part_qos": "" if kv.get("QoS", "N/A") == "N/A" else kv["QoS"],
             }
@@ -171,6 +192,9 @@ class Slurm(Scheduler):
         for name, g in gpu_counts(sections.get("PGPU", [])).items():
             if name in rows:
                 rows[name]["gpus"] = g
+        for name, k in node_kinds(sections.get("PGPU", [])).items():
+            if name in rows:
+                rows[name]["kinds"] = k
         return list(rows.values()) or None
 
     def parse_qos_info(self, sections):
@@ -232,6 +256,7 @@ def parse_squeue(lines, cluster_name):
             # GPU 卡数：%b 是每个节点要的（gres/gpu:a100:1），乘节点数
             "gpus": backlog.parse_gpu(rec["tres"])[1] * (int(rec["nnodes"]) if rec["nnodes"].isdigit() else 1),
             "tres": rec["tres"] if rec["tres"] not in ("N/A", "(null)") else "",
+            "mem": rec["min_memory"] if rec["min_memory"] not in ("0", "N/A", "") else "",  # 每节点（或每 CPU，带 c）申请的内存
             "workdir": rec["workdir"],
             "priority": rec["priority"],
             "dependency_raw": rec["dependency"] if rec["dependency"] != "(null)" else "",
@@ -303,9 +328,9 @@ def gpu_counts(lines):
     out = {}
     for line in lines:
         f = line.split("|")
-        if len(f) != 5:
+        if len(f) < 5:
             continue
-        node, part, gres, used, state = (x.strip() for x in f)
+        node, part, gres, used, state = (x.strip() for x in f[:5])
         total = backlog.parse_gpu(gres)[1]
         if not total:
             continue
@@ -318,6 +343,81 @@ def gpu_counts(lines):
         else:
             g["idle"] += total - busy
     return out
+
+
+def node_kinds(lines):
+    """按每节点核数分类（BlueBEAR 那种 72 核 / 112 核混在一个分区组里）：
+    {分区: {核数: {"nodes", "idle", "mix", "alloc", "down", "cpus_idle", "cpus_total"}}}"""
+    out = {}
+    for line in lines:
+        f = [x.strip() for x in line.split("|")]
+        if len(f) < 6:
+            continue
+        c = split_counts(f[5])
+        if not c:
+            continue
+        st = re.sub(r"[^a-z]", "", f[4].lower())
+        k = out.setdefault(f[1].rstrip("*"), {}).setdefault(c["total"], {"nodes": 0, "idle": 0, "mix": 0, "alloc": 0, "down": 0,
+                                                                        "cpus_idle": 0, "cpus_total": 0})
+        k["nodes"] += 1
+        k["cpus_total"] += c["total"]
+        if st in UNAVAILABLE:
+            k["down"] += 1
+        else:
+            k["cpus_idle"] += c["idle"]
+            k["idle" if st == "idle" else "mix" if st == "mix" else "alloc"] += 1
+    return out
+
+
+def parse_secs(s):
+    """'4-19:35:26' / '1:02:03' / '05:26' / '00:00.001' -> 秒；看不懂 -> None"""
+    m = re.fullmatch(r"(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)(?:\.\d+)?", (s or "").strip())
+    if not m:
+        return None
+    d, h, mi, se = (int(x) if x else 0 for x in m.groups())
+    if m.group(2) is None and m.group(1) is None:  # MM:SS
+        return mi * 60 + se
+    return ((d * 24 + h) * 60 + mi) * 60 + se
+
+
+def parse_mem_mb(s):
+    """'16097708K' / '3.5G' / '152000M' / '180G' -> MB"""
+    m = re.fullmatch(r"([\d.]+)([KMGT]?)[cn]?", (s or "").strip(), re.I)
+    if not m:
+        return None
+    return float(m.group(1)) * {"": 1 / 1024 / 1024, "K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 * 1024}[m.group(2).upper()]
+
+
+def apply_efficiency(jobs, lines):
+    """sacct（不带 -X）的 JobID|TotalCPU|MaxRSS|AllocCPUS：给结束了的 job 加
+    cpu_eff（CPU 时间 / (用时 × 核数)，开了超线程的机器上满载也只有约 50%）、max_rss_mb、mem_req_mb、mem_eff"""
+    eff = {}
+    for line in lines:
+        f = line.split("|")
+        if len(f) != 4:
+            continue
+        jid, base = f[0], f[0].split(".")[0]
+        e = eff.setdefault(base, {"cpu": None, "rss": 0.0, "alloc": None})
+        if jid == base:
+            e["cpu"], e["alloc"] = parse_secs(f[1]), int(f[3]) if f[3].isdigit() else None
+        rss = parse_mem_mb(f[2])
+        if rss:
+            e["rss"] = max(e["rss"], rss)
+    for jid, j in jobs.items():
+        e = eff.get(jid)
+        if not e or j.get("state") in ACTIVE or j.get("state") in PENDING:
+            continue
+        el = parse_secs(j.get("time_used"))
+        if e["cpu"] is not None and e["alloc"] and el:
+            j["cpu_eff"] = round(e["cpu"] / (el * e["alloc"]), 3)
+        if e["rss"]:
+            j["max_rss_mb"] = round(e["rss"])
+        m = re.search(r"mem=([\d.]+[KMGT]?)", j.get("req_tres") or "")
+        req = parse_mem_mb(m.group(1)) if m else None
+        if req:
+            j["mem_req_mb"] = round(req)
+            if e["rss"]:
+                j["mem_eff"] = round(e["rss"] / req, 3)
 
 
 def split_counts(s):

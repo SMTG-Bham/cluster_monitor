@@ -124,7 +124,7 @@ def sty(code):
     return lambda s: f"\x1b[{code}m{s}\x1b[0m" if COLOR else str(s)
 
 
-bold, dim, green, yellow, red, blue, cyan, gold, purple = (sty(c) for c in ("1", "2", "32", "33", "31", "34", "36", "1;33", "35"))
+bold, dim, green, yellow, red, blue, cyan, gold, purple, orange = (sty(c) for c in ("1", "2", "32", "33", "31", "34", "36", "1;33", "35", "38;5;208"))
 
 
 def wlen(s):
@@ -258,8 +258,9 @@ def headroom(c, jobs, qname, pname, unit):
     mine = [j for j in jobs if j["cluster"] == c["name"] and (j["state"] in ACTIVE or queueing(j))]
     in_part = lambda j: pname in (j.get("partition") or "").split(",")
     cons = []
+    later = [j for j in jobs if j["cluster"] == c["name"] and disp_state(j) == "DEPEND"]  # 链后面的迟早也要占额度
 
-    def add(label, lims, js):
+    def add(label, lims, js, deps=()):
         run = [j for j in js if j["state"] in ACTIVE]
         wait = [j for j in js if j["state"] not in ACTIVE]
         res = sum(job_res(j, unit) for j in js)
@@ -269,6 +270,9 @@ def headroom(c, jobs, qname, pname, unit):
                 continue
             f = job_cnt if uk == "job" else (lambda j, uk=uk: job_res(j, uk))
             k = {"label": label, "ukey": uk, "lim": lim, "run": sum(f(j) for j in run), "wait": sum(f(j) for j in wait)}
+            # 按这个上限满额跑，把手上的全部跑完至少要多久（小时；用时限算，偏保守）
+            k["drain_h"] = (sum(f(j) * max(dur_h(j.get("time_limit"), 24) - dur_h(j.get("time_used"), 0), 0) for j in run)
+                            + sum(f(j) * dur_h(j.get("time_limit"), 24) for j in list(wait) + list(deps))) / lim
             tot = sum(f(j) for j in js)
             k["free"] = max(lim - k["run"], 0) * (1 if uk == unit else (res / tot if tot else math.inf))
             cons.append(k)
@@ -276,9 +280,9 @@ def headroom(c, jobs, qname, pname, unit):
     qjobs = [j for j in mine if j.get("qos") == qname]
     lims = lambda x: {**parse_tres(x.get("max_tres_pu")), "job": _int(x.get("max_jobs_pu"))}
     label = f"{c.get('qos_label') or 'QoS'} {qname}"
-    add(label, lims(q), qjobs)
+    add(label, lims(q), qjobs, [j for j in later if j.get("qos") == qname])
     if pname and p.get("part_qos_limits"):
-        add(p.get("part_qos"), lims(p["part_qos_limits"]), [j for j in mine if in_part(j)])
+        add(p.get("part_qos"), lims(p["part_qos_limits"]), [j for j in mine if in_part(j)], [j for j in later if in_part(j)])
     here = [j for j in qjobs if in_part(j)] if pname else qjobs
     if not cons:
         return {"label": label, "unlimited": True, "ukey": unit, "lim": math.inf, "free": math.inf, "gold": True,
@@ -288,7 +292,38 @@ def headroom(c, jobs, qname, pname, unit):
     frac = lambda k: (k["run"] + k["wait"]) / k["lim"]
     b = max(cons, key=lambda k: (frac(k), prio(k)))
     return {**b, "unlimited": False, "free": min(k["free"] for k in cons),
-            "gold": all(k["run"] + k["wait"] < k["lim"] for k in cons), "n_mine": len(qjobs)}
+            "gold": all(k["run"] + k["wait"] < k["lim"] for k in cons), "n_mine": len(qjobs),
+            "drain_h": max(k["drain_h"] for k in cons)}
+
+
+def dur_h(s, default=0.0):
+    """Slurm 时长 '1-02:03:04' / '02:03:04' / '03:04' -> 小时"""
+    m = re.fullmatch(r"(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)", (s or "").strip())
+    if not m:
+        return default
+    d, h, mi, se = (int(x) if x else 0 for x in m.groups())
+    return d * 24 + h + mi / 60 + se / 3600
+
+
+def drain_rgb(h, warn_days=3, bad_days=10):
+    """额度满了时按"跑完要几天"在对数刻度上连续变色：≤ 1 天橙 → warn 天红 → ≥ bad 天紫"""
+    stops = [(1, (230, 126, 34)), (warn_days, (231, 76, 60)), (bad_days, (142, 68, 173))]
+    x = math.log(max((h.get("drain_h") or 0) / 24, 1e-3))
+    if x <= math.log(stops[0][0]):
+        return stops[0][1]
+    for (d0, c0), (d1, c1) in zip(stops, stops[1:]):
+        if x <= math.log(d1):
+            f = (x - math.log(d0)) / (math.log(d1) - math.log(d0))
+            return tuple(round(a + f * (b - a)) for a, b in zip(c0, c1))
+    return stops[-1][1]
+
+
+def hr_level(h, warn_days=3, bad_days=10):
+    """额度颜色：gold（没用满）/ full（满了，< 3 天能跑完，显示橙色）/ red（≥ 3 天）/ purple（≥ 10 天）"""
+    if not h or h["gold"]:
+        return "gold"
+    d = (h.get("drain_h") or 0) / 24
+    return "purple" if d >= bad_days else "red" if d >= warn_days else "full"
 
 
 def unit_label(uk):
@@ -404,7 +439,9 @@ def part_line(t):
     h, n, ul = t["h"], t["n"], unit_label(t["unit"])
     name = pad("  " + t["name"], 18)
     if h:
-        tag = (gold("★ " + h["label"]) if h["gold"] else dim("· " + h["label"])) + " " + (gold if h["gold"] else red)(hr_short(h))
+        lv = hr_level(h)
+        col = gold if lv == "gold" else sty("38;2;%d;%d;%d" % drain_rgb(h))  # 满了：橙 → 红 → 紫按天数对数渐变
+        tag = col(("★ " if lv == "gold" else "· ") + h["label"]) + " " + col(hr_short(h) + (f" ≥{h['drain_h'] / 24:.1f}d" if lv in ("red", "purple") else ""))
         if h["unlimited"]:
             use = f"{_('在跑', 'run')} {bold(h['run'])} · {_('排队', 'wait')} {bold(h['wait'])} {ul}"
         else:
@@ -603,6 +640,11 @@ def cmd_status(a):
         dot = green("●") if c.get("ok") else yellow("●") if c.get("need_input") else red("●")
         state = _("正常", "ok") if c.get("ok") else _("需要 2FA", "needs 2FA") if c.get("need_input") else _("连不上", "unreachable")
         extra = [] if c.get("visible") is not False else [dim(_("网页上隐藏", "hidden on the page"))]
+        ssh = c.get("ssh") or {}
+        if ssh.get("fail_streak"):
+            extra.append(red(_(f"ssh 连续失败 {ssh['fail_streak']} 次", f"ssh failed {ssh['fail_streak']}× in a row")))
+        if ssh.get("tries_24h"):
+            extra.append(dim(_(f"24h ssh {ssh.get('fails_24h', 0)}/{ssh['tries_24h']} 失败", f"24h ssh {ssh.get('fails_24h', 0)}/{ssh['tries_24h']} failed")))
         if not c.get("ok") and c.get("error"):
             extra.append(dim(tr(c["error"])[:70]))
         line(f"  {dot} {pad(c['name'], 12)}{pad(state, 10)}{pad(_('数据 ', 'data ') + ts(c.get('at')), 18)}{' · '.join(extra)}")

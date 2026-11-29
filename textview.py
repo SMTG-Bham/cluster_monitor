@@ -22,6 +22,7 @@ from datetime import datetime
 
 from flask import Blueprint, Response, request
 
+import agentview
 from schedulers.base import ACTIVE, PENDING, sort_jobid
 
 BAD = {"FAILED", "CANCELLED", "TIMEOUT", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "BOOT_FAIL", "DEADLINE"}
@@ -261,6 +262,8 @@ def alerts_text(state):
             lines.append(f"- {'HELD' if a.get('held') else 'NEVER RUN'}  {a['cluster']}  reason {a['reason']}: {jobs}")
             if a.get("release"):
                 lines.append(f"    try releasing (run on {a['cluster']}): {a['release']}")
+        elif t == "near_timeout":
+            lines.append(f"- NEAR TIME LIMIT  {a['cluster']}  no follow-up queued: " + " ".join(f"{x['id']}({x['left_min']}m left)" for x in a["detail"][:20]))
         elif t == "same_dir":
             lines.append(f"- SAME FOLDER  {a['cluster']}  {len(a['jobs'])} jobs running in {a['dir']}: {jobs}")
         elif t == "big_dir":
@@ -556,22 +559,88 @@ def suggest_text(backend, args):
 
 
 # ---------------- 路由 ----------------
+def agent_refresh(backend, name=None, wait=True):
+    """agent 触发的刷新（8786 和 8788 MCP 共用）。同一个集群 agent_refresh_min_minutes 分钟内只真的连一次
+    （连不上的也按上次尝试算），免得几个 agent 循环刷新压集群的调度器（squeue 手册明确不让在循环里跑）。
+    返回一行 '# refresh: refreshed=... skipped=...'"""
+    gap = backend.config.get("agent_refresh_min_minutes", 2) * 60
+    targets = [name] if name else [c["name"] for c in backend.clusters()]
+    now, go, skipped = time.time(), [], []
+    for t in targets:
+        last = backend.last_ssh_try(t)
+        (skipped if last and now - last < gap else go).append((t, last))
+    if go:
+        if name or skipped:
+            for t, _ in go:
+                backend.enqueue_refresh(force=True, manual=True, only=t)
+        else:
+            backend.enqueue_refresh(force=True, manual=True)
+    note = "# refresh: " + (("refreshed=" + ",".join(t for t, _ in go)) if go else "nothing refreshed") + (
+        "  skipped=" + ",".join(f"{t}(last ssh {(now - l) / 60:.1f}m ago < {gap / 60:g}m)" for t, l in skipped) if skipped else "")
+    if go and wait:
+        deadline = time.time() + 600
+        time.sleep(1)
+        while time.time() < deadline and backend.get_status()["progress"]["refresh_queued"]:
+            time.sleep(2)
+    return note
+
+
+def agent_job(backend, cluster, jid, read=False):
+    """一个 job 的文字详情；read=True 先去集群上读它的工作目录（最多等 90 秒）"""
+    key = f"{cluster}:{jid}"
+    if read:
+        backend.enqueue_inspect([key], force=True)
+        deadline = time.time() + 90
+        while time.time() < deadline:
+            time.sleep(1)
+            if key not in (backend.get_state().get("inspect_pending") or []):
+                break
+    return job_text(backend.get_state(), cluster, jid)
+
+
 def blueprint(backend):
     bp = Blueprint("text", __name__)
 
     def txt(s, code=200):
         return Response(s.rstrip() + "\n", status=code, mimetype="text/plain; charset=utf-8")
 
+    # 默认给 agent：TSV（?fmt=json 给 jq）；?fmt=text 是以前给人看的对齐格式。设计见 agentview.py
+    def fmt():
+        f = (request.args.get("fmt") or "tsv").lower()
+        return f if f in ("tsv", "json", "text") else "tsv"
+
+    def view():
+        return agentview.View(backend.get_state(), request.args, backend.cluster_by_name)
+
+    def agent(endpoint, cols, rows, summary, v):
+        out = agentview.render(endpoint, v, cols, rows, summary, fmt())
+        return Response(out.rstrip() + "\n", mimetype="application/json" if fmt() == "json" else "text/plain; charset=utf-8")
+
+    def release(cluster, reason, ids):
+        s_ = backend.scheduler_for(cluster)
+        return s_.release_command(reason, ids) if s_ else None
+
     @bp.route("/")
     def overview():
-        return txt(overview_text(backend.get_state()))
+        if fmt() == "text":
+            return txt(overview_text(backend.get_state()))
+        v = view()
+        return txt(agentview.GUIDE + "\n" + agentview.render("status", v, *agentview.status(v)))
 
     @bp.route("/help")
     def help_():
-        return txt(HELP)
+        return txt(HELP if fmt() == "text" else agentview.GUIDE)
+
+    @bp.route("/status")
+    def status():
+        v = view()
+        return agent("status", *agentview.status(v), v)
 
     @bp.route("/jobs")
     def jobs():
+        if fmt() != "text":
+            v = view()
+            return agent("jobs", *agentview.jobs(v), v)
         state = backend.get_state()
         js = filter_jobs(state, request.args)
         limit = request.args.get("limit", type=int)
@@ -583,49 +652,89 @@ def blueprint(backend):
             body = groups_text(js, limit)
         return txt(f"{header_text(state)}\n{len(js)} jobs (state={request.args.get('state', 'active')})\n\n{body}")
 
+    @bp.route("/dirs")
+    def dirs():
+        v = view()
+        return agent("dirs", *agentview.dirs(v), v)
+
+    @bp.route("/capacity")
+    def capacity():
+        v = view()
+        return agent("capacity", *agentview.capacity(v), v)
+
+    @bp.route("/estimate")
+    def estimate():
+        """sbatch --test-only（不会提交）：?cluster=young&partition=cpu,hbm&ntasks=40&nodes=1&time_h=24[&gpus=1&qos=&mem=]，或 ?cluster=young&like=<jobid>"""
+        v = view()
+        name = request.args.get("cluster")
+        if not name or not backend.cluster_by_name(name):
+            return txt("need ?cluster=<cluster>", 400)
+        rows, err = backend.estimate(name, request.args)
+        cols = ["cluster", "partition", "request", "start_est", "procs", "nodes", "note"]
+        if err:
+            return agent("estimate", cols, [], "error: " + err, v)
+        return agent("estimate", cols, [[name, r["partition"], r["request"], r["start"], r["procs"], r["nodes"], r["note"] or None] for r in rows],
+                     agentview.estimate_summary(rows), v)
+
+    @bp.route("/why/<cluster>/<jid>")
+    def why(cluster, jid):
+        v = view()
+        concl, det = agentview.why(v, cluster, jid, release)
+        if fmt() == "json":
+            return agent(f"why/{cluster}/{jid}", ["field", "value"], det, concl, v)
+        return txt(agentview.head_line(f"why/{cluster}/{jid}", v) + "\n# " + concl + "\n#field\tvalue\n"
+                   + "\n".join(f"{k}\t{agentview.v(x)}" for k, x in det))
+
+    @bp.route("/attention")
+    def attention():
+        v = view()
+        return agent("attention", *agentview.attention(v, v.state.get("alerts"), release), v)
+
     @bp.route("/job/<cluster>/<jid>")
     def job(cluster, jid):
-        key = f"{cluster}:{jid}"
-        if request.args.get("read"):
-            backend.enqueue_inspect([key], force=True)
-            deadline = time.time() + 90
-            while time.time() < deadline:
-                time.sleep(1)
-                if key not in (backend.get_state().get("inspect_pending") or []):
-                    break
-        return txt(job_text(backend.get_state(), cluster, jid))
+        out = agent_job(backend, cluster, jid, bool(request.args.get("read")))
+        return txt(out if fmt() == "text" else agentview.head_line(f"job/{cluster}/{jid}", view()) + "\n" + out)
 
     @bp.route("/done")
     def done():
-        return txt(done_text(backend.get_state()))
+        if fmt() == "text":
+            return txt(done_text(backend.get_state()))
+        v = view()  # 上次刷新以来结束的
+        jd = just_done_set(v.state)
+        rows = [agentview.job_row(j) for j in v.jobs if (j["cluster"], j["id"]) in jd]
+        return agent("done", agentview.JOB_COLS, rows, f"rows={len(rows)}", v)
 
     @bp.route("/alerts")
     def alerts():
-        return txt(alerts_text(backend.get_state()))
+        if fmt() == "text":
+            return txt(alerts_text(backend.get_state()))
+        v = view()
+        return agent("attention", *agentview.attention(v, v.state.get("alerts"), release), v)
 
     @bp.route("/qos")
     def qos():
-        return txt(qos_text(backend.get_state(), request.args.get("cluster")))
+        out = qos_text(backend.get_state(), request.args.get("cluster"))
+        return txt(out if fmt() == "text" else agentview.head_line("qos", view()) + "\n" + out)
 
     @bp.route("/fairshare")
     def fairshare():
-        return txt(fairshare_text(backend.get_state(), request.args.get("cluster"), detail=True))
+        out = fairshare_text(backend.get_state(), request.args.get("cluster"), detail=True)
+        return txt(out if fmt() == "text" else agentview.head_line("fairshare", view()) + "\n" + out)
 
     @bp.route("/suggest")
     def suggest():
-        return txt(suggest_text(backend, request.args))
+        out = suggest_text(backend, request.args)
+        return txt(out if fmt() == "text" else agentview.head_line("suggest", view()) + "\n" + out)
 
     @bp.route("/refresh", methods=["POST"])
     def refresh():
         name = request.args.get("cluster")  # ?cluster=young：只刷新这一个
         if name and not backend.cluster_by_name(name):
             return txt(f"unknown cluster {name}", 400)
-        backend.enqueue_refresh(force=True, manual=True, only=name or None)
-        if request.args.get("wait", "1") != "0":
-            deadline = time.time() + 600
-            time.sleep(1)
-            while time.time() < deadline and backend.get_status()["progress"]["refresh_queued"]:
-                time.sleep(2)
-        return txt(overview_text(backend.get_state()))
+        note = agent_refresh(backend, name, request.args.get("wait", "1") != "0")
+        if fmt() == "text":
+            return txt(note + "\n" + overview_text(backend.get_state()))
+        v = view()
+        return txt(note + "\n" + agentview.render("status", v, *agentview.status(v)))
 
     return bp
