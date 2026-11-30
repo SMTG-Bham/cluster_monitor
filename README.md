@@ -453,6 +453,10 @@ that every UI string exists in both languages.
 - No authentication. It listens on 127.0.0.1 by default; if you open it to 0.0.0.0, put it
   behind a firewall rule, an SSH tunnel or a reverse proxy with authentication.
 
+### License
+
+MIT, see [LICENSE](LICENSE).
+
 ## 中文
 
 在你自己的工作电脑上跑一个小网页，用表格看多个 Slurm / SGE 集群上你的作业状态、
@@ -778,3 +782,7 @@ SQLite 和文件两种存储，`configedit`，"只用标准库"的规定，以�
   精细区分到具体 index。
 - 没做鉴权，默认只监听 127.0.0.1，公司电脑上一般够用；如果开 0.0.0.0 建议
   自己加一层反向代理 + 基本认证。
+
+### 许可证
+
+MIT，见 [LICENSE](LICENSE)。
