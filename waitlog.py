@@ -11,6 +11,10 @@
   有积压数据的再加积压范围（× GPU 型号）。
 
 快照表可以按时间和 jobs.csv 里的 eligible/submit 时间对上，拿到更精确的"提交时的状态"。
+
+默认存在 waitlog/waitlog.sqlite 里（storage.py；刷新时只写变了的行），上面三个 CSV 是导出的副本：
+每次备份前导出一次，或者 `python waitlog.py export [目录]`。第一次用 SQLite 时自动把已有的 CSV 导进去（原文件不动）。
+config.yaml 里 storage: files（或者 Python 没有 sqlite3）时还是直接读写 CSV。
 时间都是集群自己的本地时间字符串（YYYY-MM-DDTHH:MM:SS）；observed_at 是本机时间。
 """
 
@@ -23,6 +27,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import backlog
+import storage
 
 ACTIVE = {"RUNNING", "COMPLETING", "CONFIGURING"}
 PENDING = {"PENDING", "SUSPENDED", "REQUEUED", "REQUEUE_HOLD", "RESV_DEL_HOLD"}
@@ -53,6 +58,8 @@ JOB_COLUMNS = [
     # 别人优先级的中位数
     "obs_fairshare", "obs_fs_higher_frac", "obs_queue_ahead", "obs_queue_competing",
     "obs_queue_users_ahead", "obs_queue_users", "obs_others_median_prio",
+    # 后来加的（sacct，结束后才有）：CPU 使用率 = TotalCPU / (用时 × 核数)、峰值内存、申请的内存（MB）。碳足迹插件用
+    "cpu_eff", "max_rss_mb", "mem_req_mb",
 ]
 QOS_COLUMNS = ["observed_at", "cluster", "qos", "all_running", "all_pending",
                "mine_running", "mine_pending", "max_jobs_pu", "max_submit_pu", "max_wall"]
@@ -102,24 +109,97 @@ def fmt(v, nd=3):
     return v
 
 
+SNAP_TABLES = {"qos": ("qos_snapshots", "qos_snapshots.csv", QOS_COLUMNS),
+               "part": ("partition_snapshots", "partition_snapshots.csv", PART_COLUMNS)}
+DB_NAME = "waitlog.sqlite"
+
+
+def job_sort_key(k):
+    return k[0], int(re.match(r"\d*", k[1]).group() or 0), k[1]
+
+
 class WaitLog:
-    def __init__(self, directory):
+    def __init__(self, directory, sqlite=True):
         self.dir = directory
         self.jobs_path = os.path.join(directory, "jobs.csv")
         self.qos_path = os.path.join(directory, "qos_snapshots.csv")
         self.part_path = os.path.join(directory, "partition_snapshots.csv")
         self.rows = {}  # (cluster, jobid) -> row dict
         self.lock = threading.Lock()  # update() 在后台线程跑，history() 在网页请求里读
+        self.version = 0  # 每次 update() +1：网页的历史 / 趋势结果按它缓存
         os.makedirs(directory, exist_ok=True)
+        self.store = None
+        if sqlite and storage.available():
+            self.store = storage.Store(os.path.join(directory, DB_NAME))
+            self.store.table("jobs", JOB_COLUMNS, key=("cluster", "jobid"))
+            for table, _, cols in SNAP_TABLES.values():
+                self.store.table(table, cols)
         self._load()
 
     def _load(self):
+        if self.store:
+            if not self.store.meta_get("imported_csv"):
+                self._import_csv()
+            for row in self.store.select("jobs"):
+                self.rows[(row.get("cluster", ""), row.get("jobid", ""))] = row
+            return
         try:
             with open(self.jobs_path, newline="", encoding="utf-8") as f:
                 for row in csv.DictReader(f):
                     self.rows[(row.get("cluster", ""), row.get("jobid", ""))] = row
         except OSError:
             pass
+
+    def _import_csv(self):
+        """第一次用 SQLite：把已有的 CSV 导进去（CSV 原样留着）"""
+        n = {}
+        try:
+            with open(self.jobs_path, newline="", encoding="utf-8") as f:
+                rows = list(csv.DictReader(f))
+            self.store.upsert("jobs", rows)
+            n["jobs"] = len(rows)
+        except OSError:
+            pass
+        for table, fname, _ in SNAP_TABLES.values():
+            try:
+                with open(os.path.join(self.dir, fname), newline="", encoding="utf-8") as f:
+                    rows = list(csv.DictReader(f))
+                self.store.append(table, rows)
+                n[table] = len(rows)
+            except OSError:
+                pass
+        self.store.meta_set("imported_csv", datetime.now().isoformat(timespec="seconds"))
+        if n:
+            print("waitlog: imported CSV into SQLite: " + ", ".join(f"{k} {v}" for k, v in n.items()))
+
+    def snapshot_rows(self, kind):
+        """kind = "qos" / "part"：快照表的所有行（SQLite 或 CSV）"""
+        table, fname, _ = SNAP_TABLES[kind]
+        if self.store:
+            return self.store.select(table)
+        try:
+            with open(os.path.join(self.dir, fname), newline="", encoding="utf-8") as f:
+                return list(csv.DictReader(f))
+        except OSError:
+            return []
+
+    def export_csv(self, directory=None):
+        """把 SQLite 里的数据导出成原来的三个 CSV（备份前、或者 python waitlog.py export）。返回写了哪些文件"""
+        directory = directory or self.dir
+        os.makedirs(directory, exist_ok=True)
+        with self.lock:
+            jobs = [self.rows[k] for k in sorted(self.rows, key=job_sort_key)]
+        out = [(os.path.join(directory, "jobs.csv"), JOB_COLUMNS, jobs)]
+        for kind, (_, fname, cols) in SNAP_TABLES.items():
+            out.append((os.path.join(directory, fname), cols, self.snapshot_rows(kind)))
+        for path, cols, rows in out:
+            tmp = path + ".tmp"
+            with open(tmp, "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+                w.writeheader()
+                w.writerows(rows)
+            os.replace(tmp, path)
+        return [p for p, _, _ in out]
 
     # ---------------- 写文件 ----------------
     def _append(self, path, columns, rows):
@@ -147,14 +227,25 @@ class WaitLog:
                 w.writeheader()
             w.writerows(rows)
 
-    def _write_jobs(self):
+    def _write_jobs(self, keys):
+        """keys = 这次改过的 job：SQLite 只写这些行；CSV 只能整体重写"""
+        if self.store:
+            self.store.upsert("jobs", [self.rows[k] for k in keys])
+            return
         tmp = self.jobs_path + ".tmp"
         with open(tmp, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=JOB_COLUMNS, extrasaction="ignore")
             w.writeheader()
-            for key in sorted(self.rows, key=lambda k: (k[0], int(re.match(r"\d*", k[1]).group() or 0), k[1])):
+            for key in sorted(self.rows, key=job_sort_key):
                 w.writerow(self.rows[key])
         os.replace(tmp, self.jobs_path)
+
+    def _append_snap(self, kind, rows):
+        table, fname, cols = SNAP_TABLES[kind]
+        if self.store:
+            self.store.append(table, rows)
+        else:
+            self._append(os.path.join(self.dir, fname), cols, rows)
 
     # ---------------- 更新 ----------------
     def update(self, result, now=None):
@@ -173,10 +264,13 @@ class WaitLog:
         ov_parts = (result.get("overview") or {}).get("partitions", {})
         fs = result.get("fairshare") or {}
         with self.lock:
+            self.version += 1
+            touched = []
             for jid, j in result.get("jobs", {}).items():
                 if "[" in jid:  # 还没展开的 array 排队记录（123_[1-10]），等各个 task 出现再记
                     continue
                 key = (cluster, jid)
+                touched.append(key)
                 row = self.rows.get(key)
                 if row is None:
                     row = {"cluster": cluster, "jobid": jid, "first_seen_at": now_s, "seen_pending": "0"}
@@ -193,8 +287,8 @@ class WaitLog:
                                    load_private, ov_parts)
                     self._fill_fairshare(row, j, fs)
                 self._fill_outcome(row, j, now_s)
-            self._write_jobs()
-        self._append(self.qos_path, QOS_COLUMNS, [{
+            self._write_jobs(touched)
+        self._append_snap("qos", [{
             "observed_at": now_s, "cluster": cluster, "qos": q["name"],
             "all_running": "" if q.get("all_running") is None else q["all_running"],
             "all_pending": "" if q.get("all_pending") is None else q["all_pending"],
@@ -220,7 +314,7 @@ class WaitLog:
             for g in (p or {}).get("gpu", []):
                 rows.append({**base, "gpu_type": g["type"], "gpu_min_h": fmt(g["min"]),
                              "gpu_max_h": fmt(g["max"])})
-        self._append(self.part_path, PART_COLUMNS, rows)
+        self._append_snap("part", rows)
 
     @staticmethod
     def _fill_static(row, j):
@@ -311,6 +405,9 @@ class WaitLog:
             row["nodelist"] = j.get("nodelist", "")
         if j.get("end"):
             row["end"] = j["end"]
+        for k in ("cpu_eff", "max_rss_mb", "mem_req_mb"):
+            if j.get(k) is not None:
+                row[k] = j[k]
         if row.get("start"):
             row["censored"] = "0"
             end_ref = row["start"]
@@ -334,20 +431,16 @@ class WaitLog:
 
         def c_of(name):
             return out.setdefault(name, {"jobs": [], "usage": [], "prio": [], "waits": [], "calib": []})
-        try:
-            with open(self.qos_path, newline="", encoding="utf-8") as f:
-                agg = {}
-                for r in csv.DictReader(f):
-                    t = parse_ts(r.get("observed_at"))
-                    if not t or t < since:
-                        continue
-                    a = agg.setdefault((r["cluster"], r["observed_at"]), [0, 0])
-                    a[0] += int(to_float(r.get("mine_running")) or 0)
-                    a[1] += int(to_float(r.get("mine_pending")) or 0)
-            for (c, t), (run, pend) in sorted(agg.items(), key=lambda kv: kv[0][1]):
-                c_of(c)["jobs"].append([t, run, pend])
-        except OSError:
-            pass
+        agg = {}
+        for r in self.snapshot_rows("qos"):
+            t = parse_ts(r.get("observed_at"))
+            if not t or t < since:
+                continue
+            a = agg.setdefault((r["cluster"], r["observed_at"]), [0, 0])
+            a[0] += int(to_float(r.get("mine_running")) or 0)
+            a[1] += int(to_float(r.get("mine_pending")) or 0)
+        for (c, t), (run, pend) in sorted(agg.items(), key=lambda kv: kv[0][1]):
+            c_of(c)["jobs"].append([t, run, pend])
         runs = usage_runs(rows)
         grid = [since + timedelta(hours=6 * k) for k in range(int(days * 4) + 1)] + [now]
         for c, rs in runs.items():
@@ -561,7 +654,8 @@ def make_backup(src, backup_dir, keep=10, now=None):
     skip = os.path.abspath(backup_dir) + os.sep
 
     def keep_member(ti):
-        return None if ti.name.endswith(".tmp") else ti
+        # 正在写的 SQLite 文件不打包（备份前 app 会先导出 CSV，备份里是 CSV，和以前一样）
+        return None if ti.name.endswith((".tmp", ".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal")) else ti
 
     try:
         with tarfile.open(tmp, "w:gz") as tar:
@@ -588,3 +682,16 @@ def make_backup(src, backup_dir, keep=10, now=None):
             except OSError:
                 pass
     return path, removed
+
+
+if __name__ == "__main__":  # python waitlog.py export [目录]：把 waitlog.sqlite 导出成 CSV（默认导出到 waitlog/ 里）
+    import sys
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "waitlog")
+    if len(sys.argv) >= 2 and sys.argv[1] == "export":
+        wl = WaitLog(here)
+        if not wl.store:
+            sys.exit("no sqlite3 in this Python: the waitlog is already plain CSV in " + here)
+        for p in wl.export_csv(sys.argv[2] if len(sys.argv) > 2 else None):
+            print("wrote", p)
+    else:
+        sys.exit("usage: python waitlog.py export [directory]")

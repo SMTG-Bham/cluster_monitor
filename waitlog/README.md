@@ -59,7 +59,11 @@ backlog data updated.
 `app.py` 每次刷新成功一个集群，就更新这里的 csv（csv 本身不进 git）。目的是攒数据，
 以后建一个"这个 job 大概要排多久"的模型。关掉：config.yaml 里 `waitlog: false`。
 
-### jobs.csv —— 每个 job 一行，每次刷新整体重写
+默认这些数据存在本目录的 `waitlog.sqlite` 里（表 `jobs`、`qos_snapshots`、`partition_snapshots`，列和下面的 CSV 一样，
+都是文本），下面的 CSV 是导出的副本：每次备份前导出，或者 `python waitlog.py export [目录]`。
+`config.yaml` 里 `storage: files` 时直接读写 CSV。
+
+### jobs.csv —— 每个 job 一行
 
 | 列 | 含义 |
 |---|---|
@@ -84,6 +88,7 @@ backlog data updated.
 | obs_bl_* | 当时的积压估计（见主 README）：分区、CPU 积压范围、GPU 积压范围、瓶颈、积压数据有多旧（分钟） |
 | obs_part_all_running/pending | 当时这个分区全集群的运行 / 排队数（所有 QoS） |
 | obs_ml_q20/q50/q80_h | 当时预测模型给的"还要等几小时"，以后用来检验模型 |
+| cpu_eff, max_rss_mb, mem_req_mb | 结束后 sacct 给的 CPU 使用率（TotalCPU / (用时 × 核数)）、峰值内存、申请的内存（MB）；加这几列之前的旧行为空 |
 
 ### qos_snapshots.csv —— 每次刷新追加
 

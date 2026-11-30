@@ -12,6 +12,7 @@
 看不到，就没法估计。
 """
 
+import heapq
 import re
 
 from i18n import L
@@ -94,13 +95,16 @@ def analyze(sections, me):
             pool["cards"] += gcount
             pool["partitions"].update(ps)
 
-    caps = {}
+    caps, cpu_avail, cpu_idle = {}, {}, {}
     for line in sections.get("BL_CAPS", []):
         parts = line.split("|")
         if len(parts) == 2:
             try:
-                caps[parts[0].rstrip("*")] = int(parts[1].split("/")[-1])
-            except ValueError:
+                aiot = [int(x) for x in parts[1].split("/")]  # 已分配 / 空闲 / 其它（down、drain）/ 总数
+                p = parts[0].rstrip("*")
+                caps[p] = aiot[-1]
+                cpu_avail[p], cpu_idle[p] = aiot[0] + aiot[1], aiot[1]
+            except (ValueError, IndexError):
                 pass
 
     if not caps:
@@ -130,8 +134,9 @@ def analyze(sections, me):
     users = {j["user"] for j in jobs}
     if jobs and users <= {me}:
         return {"ok": False, "private": True,
-                "error": L("这个集群的 squeue 只能看到你自己的 job，没法估计别人占了多少",
-                           "squeue only shows your own jobs here, can't estimate others' load")}, None
+                "error": L("squeue 里只有你自己的 job（集群设了 PrivateData，或者只有你在用），没法估计别人占了多少",
+                           "squeue only lists your own jobs (PrivateData, or you are the only user), "
+                           "so others' load can't be estimated")}, None
 
     def gpu_types_for(part, gtype):
         if gtype and gtype in pools:
@@ -213,7 +218,58 @@ def analyze(sections, me):
         "cutters_total": len(cutters),
         "cutters": cutters[:30],
     }
-    return result, {"stats": stats, "pools": {t: sorted(i["partitions"]) for t, i in pools.items()}}
+    # 最坏估计（worst_case）要用的：别人排队 job 的大小（按 base id），在跑的 job 什么时候到 walltime
+    pending = {}
+    for j in jobs:
+        if j["running"]:
+            continue
+        m = THROTTLE.search(j["id"])  # 123_[1-100%4]：同时最多跑 4 个，其余的不挡别人
+        n = min(j["tasks"], int(m.group(1))) if m else j["tasks"]
+        e = pending.setdefault(str(j["id_num"]), {"cpus": j["cpus"], "gpus": j["gpus"], "limit_h": j["limit_h"], "tasks": 0})
+        e["tasks"] += n
+    running = [[j["parts"], j["cpus"], j["gpus"], j["left_h"]] for j in jobs if j["running"]]
+    wc = {"pending": pending, "running": running, "cpu_avail": cpu_avail, "cpu_idle": cpu_idle,
+          "overlap": {p: sorted(s) for p, s in overlap.items()},
+          "gpu_cards": {p: sum(pools[g["type"]]["cards"] for g in stats[p]["gpu"]) for p in caps}}
+    return result, {"stats": stats, "pools": {t: sorted(i["partitions"]) for t, i in pools.items()}, "wc": wc}
+
+
+THROTTLE = re.compile(r"%(\d+)\]$")
+MAX_WC_POINTS = 5000  # 队伍再长也只算前这么多个位置
+
+
+def worst_case(model, order, part):
+    """最坏估计：前面的 job 都按申请的 walltime 跑满、严格按优先级顺序一个个开始（不算 backfill 插空，
+    也不算之后新来的高优先级 job），在跑的 job 也跑到 walltime。
+    order = 这个分区里别人参与排序的 job（base id），按优先级从高到低。
+    返回 hours：hours[k] = 前 k 个都开始了的时间（小时，从现在算）；长度 len(order) + 1。拿不到返回 None"""
+    wc = (model or {}).get("wc")
+    if not wc or part not in wc["cpu_avail"]:
+        return None
+    cap_c = wc["cpu_avail"][part]
+    cap_g = wc["gpu_cards"].get(part, 0)
+    shared = set(wc["overlap"].get(part, [part])) | {part}
+    run = [r for r in wc["running"] if shared & set(r[0])]
+    free_c = min(wc["cpu_idle"].get(part, 0), cap_c)
+    free_g = max(0, cap_g - sum(r[2] for r in run))
+    ends = [(r[3], r[1], r[2]) for r in run]  # (到 walltime 的时间, 核, 卡)，和这个分区共用节点的都算
+    heapq.heapify(ends)
+    t, hours = 0.0, [0.0]
+    for jid in order[:MAX_WC_POINTS]:
+        s = wc["pending"].get(str(jid).split("_")[0])
+        if s and s["cpus"] <= cap_c and s["gpus"] <= cap_g:
+            for _ in range(min(s["tasks"], 2000)):
+                while (free_c < s["cpus"] or free_g < s["gpus"]) and ends:
+                    end, c, g = heapq.heappop(ends)
+                    t = max(t, end)
+                    free_c, free_g = min(cap_c, free_c + c), min(cap_g, free_g + g)
+                if free_c < s["cpus"] or free_g < s["gpus"]:
+                    break
+                free_c -= s["cpus"]
+                free_g -= s["gpus"]
+                heapq.heappush(ends, (t + s["limit_h"], s["cpus"], s["gpus"]))
+        hours.append(round(t, 2))
+    return hours
 
 
 def estimate_job(job, model):

@@ -679,6 +679,33 @@ def blueprint(backend):
                                  "missing_on", "description", "source"], rows,
                      f"loaded={len(reg.all)} enabled={len(reg.enabled())}", v)
 
+    @bp.route("/report")
+    def report():
+        """插件报告：?plugin=carbon&days=30&table=0（报告里的第几张表，默认第一张）。不写 plugin = 列出有报告的插件"""
+        v = view()
+        name = request.args.get("plugin", "")
+        en = lambda m: (m.get("en") or m.get("zh") or "") if isinstance(m, dict) else m
+        if not name:
+            rows = [[p.name, en(p.report.get("title")) or p.display, p.description] for p in backend.plugin_reg.reports()]
+            return agent("report", ["plugin", "title", "description"], rows, "GET /report?plugin=<name>&days=30", v)
+        try:
+            days = float(request.args.get("days") or 0) or None
+        except ValueError:
+            days = None
+        rep = backend.plugin_report(name, days)
+        if not rep:
+            return agent("report", ["error"], [[f"plugin {name} is off or has no report (GET /report lists them)"]], None, v)
+        tables = rep.get("tables") or []
+        try:
+            tb = tables[int(request.args.get("table") or 0)]
+        except (ValueError, IndexError):
+            tb = {"columns": ["error"], "rows": [["no such table"]]}
+        summary = " ".join(f"{en(c['label'])}={en(c['value'])}" for c in rep.get("cards") or [])
+        summary += "" if len(tables) < 2 else " tables=" + ",".join(f"{i}:{en(t.get('title'))}" for i, t in enumerate(tables))
+        notes = " | ".join(en(n) for n in rep.get("notes") or [])
+        return agent(f"report {name}", [str(en(c)) for c in tb["columns"]], [[en(x) for x in r] for r in tb["rows"]],
+                     (summary + (" notes: " + notes if notes else "")).strip() or None, v)
+
     @bp.route("/capacity")
     def capacity():
         v = view()

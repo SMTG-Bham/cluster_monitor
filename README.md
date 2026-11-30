@@ -69,7 +69,8 @@ kept across restarts of app.py), without waiting for SSH. **No automatic refresh
 default**: data is fetched when you click "Refresh"; set `auto_refresh_minutes` in
 config.yaml if you want it automatic.
 
-Each refresh runs **one SSH session per cluster** (clusters one after another) with:
+Each refresh runs **one SSH session per cluster**, all clusters at the same time (`refresh_parallel`, `1` = one after
+another), with:
 - `squeue --me -o ...`: your current pending/running jobs (QoS, dependencies, estimated start)
 - `sacct -X --starttime=now-Nhours ...`: jobs that finished in the last N hours
 - `squeue -t RUNNING,PENDING -o '%q|%T'` (all users): cluster-wide running/pending per QoS
@@ -124,6 +125,13 @@ seen pending (QoS queue counts, backlog estimate, Slurm's own estimated start, r
 priority) and how long it finally waited into `waitlog/jobs.csv`, and appends QoS /
 partition state snapshots. This is for building a wait-time prediction model later; the
 columns are described in [waitlog/README.md](waitlog/README.md).
+
+**Storage**: by default this lives in `waitlog/waitlog.sqlite` and the page cache in `.dashboard_cache.sqlite`
+(SQLite, built into Python, nothing to install). A refresh writes only the rows that changed, writes are transactional,
+and the page can read while the background writes. On the first start with SQLite the existing CSV / JSON files are
+imported (and left untouched). The CSV files are exports: written before each backup (so backups contain CSV, as before)
+or on demand with `python waitlog.py export [dir]`. `storage: files` in `config.yaml` (or a Python without `sqlite3`)
+keeps the old plain CSV / JSON files.
 
 The "Queue history" section at the bottom of the page (collapsed by default) reads this
 file: per cluster × QoS, how many jobs started and their median / P25–P75 / P90 / max wait
@@ -316,16 +324,24 @@ Modelled on VS Code extensions: each plugin is a Python sub-package with a `MANI
 `plugins/`, `~/.config/hpcjobs/plugins/`, `plugin_dirs`, or pip packages (entry point group `hpc_dashboard.plugins`).
 - **Job type detection** (`job_type`): VASP (INCAR + POSCAR + POTCAR; KPOINTS optional), LAMMPS, CP2K, QE, Gaussian,
   ORCA, CASTEP, FHI-aims, ABINIT, Q-Chem, GROMACS, NWChem, SIESTA, and (via `fem_status`) Abaqus, CalculiX, ANSYS,
-  LS-DYNA, Code_Aster, COMSOL, Elmer, OpenFOAM, from file names plus signatures grepped in small files.
+  LS-DYNA, Code_Aster, COMSOL, Elmer, OpenFOAM, and AMBER, NAMD, DL_POLY, CHARMM, Psi4, Molpro, Turbomole, OpenMolcas,
+  GAMESS, xtb / CREST, CRYSTAL, DFTB+, Wannier90, LOBSTER, GULP, GPAW, Fluent, CFX, SU2, FDS, Code_Saturne, Nek5000, MOOSE,
+  WRF, MITgcm, CESM, MPAS, NEMO (via `md_status`, `chem_status`, `solid_status`, `cfd_status`, `climate_status`), from file
+  names plus signatures grepped in small files.
   Per-code plugins depend on it and run only on their type.
 - **Per-code checks**: `vasp_status` (custodian-style error catalogue, SCF stuck at NELM, rising / positive energy,
   hung job, converged), `vasp_progress` (pymatgen on the cluster: energies and max forces), `lammps_status`
   (progress, thermo sparklines, ERROR catalogue, dangerous builds), `code_status` and `fem_status` (normal
-  termination, errors, non-convergence for the other codes).
+  termination, errors, non-convergence for the other codes), and the same for the codes above.
 - **Status icons** before the job state (green ✓ ok, yellow ! warning, red ✗ problem, grey ✓ finished), from a
   light check of running jobs' folders after each refresh (one extra ssh per cluster, cheap plugins only; switch
   `auto_check_running` in `job_type`) and from expanding a job. 8786 `/jobs` has them as the `type` / `health` columns.
 - The dashboard's own checks are plugins too: `dir_size`, `same_dir`, `near_timeout`, `slurm_release`.
+- **Carbon footprint** (`carbon`): energy and CO2e of your past jobs with the Green Algorithms method
+  (Lannelongue et al., *Adv. Sci.* 2021): cores × power per core × CPU usage + GPUs × TDP + requested memory × 0.3725 W/GB,
+  × PUE, × grid carbon intensity (default 144 gCO2e/kWh, UK DESNZ 2026). Shown under **Plugin reports** on the page and as
+  8786 `GET /report?plugin=carbon&days=30`. Set CPU power per core, threads per core and PUE per cluster in the plugin
+  center; a rough estimate. A timed-out job that a later job continues counts as normal, not wasted.
 
 The **🧩 Plugins** button in the top bar opens the plugin center: search, plugins grouped by category, on / off
 switches, settings as input fields (saved to `config.yaml`, effective immediately), dependencies and why a plugin is
@@ -440,7 +456,7 @@ registering it in `schedulers/__init__.py`.
 `.dashboard_cache.json`，重启 app.py 也还在），不用等 SSH。**默认不自动刷新**，
 点"立即刷新"才去拉；想自动刷新就在 config.yaml 里设 `auto_refresh_minutes`。
 
-每次刷新，对每个集群**一次 SSH**（集群之间依次进行）跑这几条命令：
+每次刷新，对每个集群**一次 SSH**，各集群同时进行（`refresh_parallel`，设成 `1` 就一个接一个），跑这几条命令：
 - `squeue --me -o ...` 拿当前排队/运行中的作业（含 QoS、依赖、预计开始时间）
 - `sacct -X --starttime=now-Nhours ...` 拿最近 N 小时内已结束的作业
 - `squeue -t RUNNING,PENDING -o '%q|%T'`（所有用户）统计每个 QoS 全集群的运行/排队数
@@ -488,6 +504,11 @@ python3 install.py
 Slurm 自己的预计开始时间、原因、优先级）和最终等了多久写进 `waitlog/jobs.csv`，
 另外追加 QoS / 分区的状态快照。用来以后建一个预测等待时间的模型，列的含义见
 [waitlog/README.md](waitlog/README.md)。
+
+**存储**：默认存在 `waitlog/waitlog.sqlite`，页面缓存在 `.dashboard_cache.sqlite`（SQLite，Python 自带，不用装）。刷新时只写变了的行，
+有事务，后台写的时候网页照样能读。第一次用 SQLite 时会自动导入已有的 CSV / JSON（原文件不动）。CSV 变成导出的副本：每次备份前
+导出一次（所以备份里还是 CSV，和以前一样），或者 `python waitlog.py export [目录]`。`config.yaml` 里写 `storage: files`
+（或者 Python 没有 `sqlite3`）就还用原来的 CSV / JSON 文件。
 
 页面最下面的"排队历史"（默认收起）读的就是这个文件：按 集群 × QoS 统计已经开始的 job
 数和等待时间（开始 − 可以排队的时间）的中位数 / P25–P75 / P90 / 最长，下面列出以前的 job
@@ -636,13 +657,20 @@ ssh-agent，所以 key 不能设密码；macOS 的 LaunchAgent 在你的登录�
 本机和集群上的依赖）和几个函数；从 `plugins/`、`~/.config/hpcjobs/plugins/`、`plugin_dirs` 和 pip 包（入口点 `hpc_dashboard.plugins`）动态加载。
 - **判定 job 类型**（`job_type`）：VASP（INCAR + POSCAR + POTCAR，KPOINTS 可以没有）、LAMMPS、CP2K、QE、Gaussian、ORCA、CASTEP、
   FHI-aims、ABINIT、Q-Chem、GROMACS、NWChem、SIESTA，以及（`fem_status` 补充的）Abaqus、CalculiX、ANSYS、LS-DYNA、Code_Aster、
-  COMSOL、Elmer、OpenFOAM；按文件名，加上在小文件里 grep 特征。各程序的插件依赖它，只对自己的类型运行。
+  COMSOL、Elmer、OpenFOAM，以及（`md_status`、`chem_status`、`solid_status`、`cfd_status`、`climate_status` 补充的）AMBER、NAMD、
+  DL_POLY、CHARMM、Psi4、Molpro、Turbomole、OpenMolcas、GAMESS、xtb / CREST、CRYSTAL、DFTB+、Wannier90、LOBSTER、GULP、GPAW、
+  Fluent、CFX、SU2、FDS、Code_Saturne、Nek5000、MOOSE、WRF、MITgcm、CESM、MPAS、NEMO；按文件名，加上在小文件里 grep 特征。
+  各程序的插件依赖它，只对自己的类型运行。
 - **各程序的检查**：`vasp_status`（参考 custodian 的报错表、电子步顶到 NELM、能量上升 / 为正、卡住、收敛）、`vasp_progress`（集群上用
   pymatgen：能量和最大受力）、`lammps_status`（进度、thermo 小折线、ERROR 表、dangerous builds）、`code_status` 和 `fem_status`
-  （其他程序的正常结束、报错、不收敛）。
+  （其他程序的正常结束、报错、不收敛），上面补充的程序也一样。
 - **作业状态前的图标**（绿 ✓ 正常、黄 ! 警告、红 ✗ 有问题、灰 ✓ 已结束）：每次刷新后对在跑 job 的目录做一次轻量检查（每个集群多一次 ssh，
   只跑便宜的插件；`job_type` 的 `auto_check_running` 可以关），展开 job 时也会更新。8786 的 `/jobs` 里是 `type` / `health` 两列。
 - dashboard 自带的检查也是插件：`dir_size`、`same_dir`、`near_timeout`、`slurm_release`。
+- **碳足迹**（`carbon`）：按 Green Algorithms 的方法（Lannelongue 等，*Adv. Sci.* 2021）估计过去 job 的用电和碳排放：
+  核数 × 每核功率 × CPU 使用率 + 卡数 × TDP + 申请的内存 × 0.3725 W/GB，再乘 PUE 和电网碳强度（默认 144 gCO2e/kWh，英国政府 DESNZ 2026）。
+  页面上在"插件报告"里，8786 是 `GET /report?plugin=carbon&days=30`。每核功率、每核线程数、PUE 在插件中心按集群设；只是粗估。
+  到时限但有后续 job 接着跑的不算白费。
 
 顶栏的 **🧩 插件** 按钮打开插件中心：可以搜索，按类别分组，开关、直接改设置（写进 config.yaml，马上生效），显示依赖和没生效的原因。
 集群上的依赖（比如 pymatgen）运行前先检查，缺了给出安装命令，不会自动装。自己写插件见 [plugins/README.md](plugins/README.md)。

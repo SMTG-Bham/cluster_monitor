@@ -229,6 +229,13 @@
   .insp .size.big{color:var(--err-fg);font-weight:600;}
   /* 排队历史 */
   #histH{margin-top:22px;}
+  .rep h3{margin:0 0 6px;font-size:15px;}
+  .rep h4{margin:12px 0 4px;font-size:13px;}
+  .rep-cards{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0;}
+  .rep-card{border:1px solid var(--border);border-radius:6px;padding:6px 12px;min-width:110px;}
+  .rep-card .v{font-size:18px;font-weight:700;}
+  .rep-card .l{font-size:11.5px;color:var(--muted);}
+  .rep-notes{font-size:11.5px;margin-top:8px;}
   .hist-ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;}
   #histStats{margin-bottom:12px;}
   .hist td{font-variant-numeric:tabular-nums;}
@@ -315,6 +322,9 @@
   .viz .rk-run:only-child{border-radius:3px;}
   .viz .rk-q:first-child{border-radius:3px;}
   .viz .rk-q i{position:absolute;top:0;bottom:0;background:var(--warn);}
+  .viz .rk-ax{position:relative;height:15px;margin-bottom:1px;}
+  .viz .rk-ax i{position:absolute;top:0;height:4px;border-left:1px solid var(--muted);}
+  .viz .rk-ax span{position:absolute;top:3px;left:0;transform:translateX(-50%);font-size:10px;color:var(--muted);font-style:normal;white-space:nowrap;}
   .viz .rk-ends{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);}
   .viz .rk-line{font-size:12px;color:var(--muted);margin-top:2px;}
   .viz .pies{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px 18px;margin:2px 0 4px;}
@@ -482,6 +492,12 @@
     <div id="histJobs" class="tablewrap"></div>
   </div>
 
+  <div id="repSec" style="display:none">
+  <h2 id="repH"><span data-i18n="rep_title"></span> <button id="repToggle"></button><button class="qbtn" data-q="rep" data-i18n-title="q_title">?</button>
+    <span class="muted hint" data-q="rep" data-i18n="rep_hint"></span></h2>
+  <div id="repWrap"></div>
+  </div>
+
   <h2 id="mlH"><span data-i18n="ml_title"></span> <button id="mlToggle"></button><button class="viewBtn" data-view="ml"></button>
     <button id="mlTrain"></button><button class="qbtn" data-q="ml" data-i18n-title="q_title">?</button> <span class="muted hint" data-q="ml" data-i18n="ml_hint"></span></h2>
   <div id="mlWrap">
@@ -565,6 +581,7 @@ const I18N = {
     th_maxjobs_tip: "每人最多同时运行的 job 数 (MaxJobsPU)", th_maxsubmit_tip: "每人最多提交的 job 数 (MaxSubmitPU)",
     th_maxwall_tip: "单个 job 最长时间 (MaxWall)", th_maxtres_tip: "每人资源上限 (MaxTRESPU)", th_maxtres: "MaxTRES/人",
     no_qos: "没查到 QoS（可以在 config.yaml 里手动写）",
+    no_qos_acct: "这个集群没有 QoS（没开作业记账），现在也没有你的 job",
     cant_estimate: "没法估计", cluster_down: "（集群现在连不上）",
     gpu_pool: "GPU 池：", pool_item: (t, n, ps) => `<b>${t}</b> ${n} 卡（${ps} 共用）`,
     cutters: (n, k) => `插队：${n} 个比你晚提交的 job 已经在跑${k ? `（显示最新 ${k} 个）` : ""}`,
@@ -583,7 +600,7 @@ const I18N = {
     pl_missing_local: "本机缺：", pl_missing_on: c => `${c} 上缺：`, pl_ok_on: c => `${c} 上齐了`, pl_not_checked: "还没在集群上检查过（读一个目录后才知道）",
     pl_settings: "设置（在 config.yaml 的 plugin_options 里改）", pl_where: d => `自己的插件放这里：${d}（一个插件一个文件夹，改了要重启 dashboard）`,
     pl_load_err: "加载失败", pl_none: "没有插件",
-    pl_cat: {general: "通用", vasp: "VASP", lammps: "LAMMPS", codes: "其他计算程序", fem: "有限元 / CFD", slurm: "Slurm / 调度", other: "其他"},
+    pl_cat: {general: "通用", vasp: "VASP", lammps: "LAMMPS", codes: "其他计算程序（量化 / 固体）", md: "分子动力学", fem: "有限元 / CFD", climate: "天气 / 气候 / 海洋", slurm: "Slurm / 调度", other: "其他"},
     pl_search: "搜索插件（名字、说明、标签，比如 vasp、lammps、收敛）", pl_depends: "依赖", pl_applies: "只对这些类型的 job", pl_auto: "刷新后对在跑的 job 自动跑",
     pl_exports: "给其他插件提供 job 类型", pl_why: w => w.startsWith("needs plugin") ? `没生效：要先开 ${w.replace(/needs plugin /, "").replace(" (not installed)", "（没装）")}` : w.startsWith("missing local") ? `没生效：本机缺 ${w.slice(15)}` : w.startsWith("load error") ? `加载失败：${w.slice(12)}` : "",
     pl_nomatch: "没有匹配的插件",
@@ -628,6 +645,8 @@ const I18N = {
     done_since: (a, b) => `${a} → ${b}`, done_exit: "退出码", done_end: "结束", done_ran: "跑了",
     done_gone: "不见了", done_gone_tip: "上次还在跑/排队，这次队列和历史记录里都找不到了（超出了历史记录的时间范围，或者 SGE 的记录还没写进 accounting）",
     done_hint: "成功、失败、取消都算 · 每个集群和它自己上一次成功刷新比 · 点一行跳到下面 Jobs 表",
+    rep_title: "插件报告", rep_hint: "插件按过去的 job 算的统计（比如碳足迹）；在插件中心开关、改参数",
+    rep_days: "时间范围", rep_loading: "计算中…", rep_err: "算不出来",
     hist_title: "排队历史", hist_hint: "来自 waitlog/jobs.csv · 等待 = 开始 − 可以开始排队（依赖满足）的时间 · 点统计表一行筛选下面的 job",
     hist_d7: "最近 7 天", hist_d30: "最近 30 天", hist_d90: "最近 90 天", hist_d365: "最近一年", hist_dall: "全部",
     hist_search_ph: "搜索 job id / 名字 / 节点 / 分区",
@@ -698,6 +717,8 @@ const I18N = {
     c_rank_head: "排位：按优先级排的队伍里你在第几（左边先开始）",
     rk_front: "← 先开始", rk_back: "后开始 →",
     rk_line: (a, u, p, m) => `前面还有 ${a} 个 job（${u} 个用户）· 你的优先级 ${p}，别人的中位数 ${m}`,
+    rk_worst: h => `最坏估计：约 ${h} 内开始`,
+    rk_ax_tip: "刻度 = 最坏估计（粗估）：排到这个位置的 job 最晚多久开始。假设前面的 job 都跑满申请的 walltime、严格按优先级一个个开始；在跑的也跑到 walltime。实际一般早得多（job 大多提前结束、backfill 会让小 job 插空），但之后新来的高优先级 job 也可能插到你前面。刻度按对数取（1h、2h、6h、12h、1d、2d、4d、1w ……）",
     c_rank_tip: (p, a, m, u, n) => `${p}：你最靠前的 job 排第 ${a} / ${m}，前面有 ${u} 个用户\n你在这里排队的 job：${n} 个`,
     c_hist_tip: (a, b, n) => `优先级 ${a} – ${b}：别人的 ${n} 个 job`, c_you_prio: p => `你的优先级 ${p}`,
     c_others_median: m => `别人的中位数 ${m}`,
@@ -786,6 +807,7 @@ const I18N = {
     th_maxjobs_tip: "Max running jobs per user (MaxJobsPU)", th_maxsubmit_tip: "Max submitted jobs per user (MaxSubmitPU)",
     th_maxwall_tip: "Max wall time per job (MaxWall)", th_maxtres_tip: "Max resources per user (MaxTRESPU)", th_maxtres: "MaxTRES/user",
     no_qos: "No QoS found (you can list them in config.yaml)",
+    no_qos_acct: "This cluster has no QoS (job accounting is off) and you have no jobs here now",
     cant_estimate: "can't estimate", cluster_down: " (cluster unreachable now)",
     gpu_pool: "GPU pools: ", pool_item: (t, n, ps) => `<b>${t}</b> ${n} cards (shared by ${ps})`,
     cutters: (n, k) => `Line cutters: ${n} later-submitted jobs already running${k ? ` (newest ${k} shown)` : ""}`,
@@ -804,7 +826,7 @@ const I18N = {
     pl_missing_local: "missing here: ", pl_missing_on: c => `missing on ${c}: `, pl_ok_on: c => `all there on ${c}`, pl_not_checked: "not checked on a cluster yet (read a folder first)",
     pl_settings: "settings (change in config.yaml plugin_options)", pl_where: d => `Put your own in ${d} (one folder per plugin; restart the dashboard after changes)`,
     pl_load_err: "failed to load", pl_none: "no plugins",
-    pl_cat: {general: "General", vasp: "VASP", lammps: "LAMMPS", codes: "Other codes", fem: "FEM / CFD", slurm: "Slurm / scheduler", other: "Other"},
+    pl_cat: {general: "General", vasp: "VASP", lammps: "LAMMPS", codes: "Other codes (chemistry / solid state)", md: "Molecular dynamics", fem: "FEM / CFD", climate: "Weather / climate / ocean", slurm: "Slurm / scheduler", other: "Other"},
     pl_search: "Search plugins (name, description, tags, e.g. vasp, lammps, convergence)", pl_depends: "depends on", pl_applies: "only for jobs of type", pl_auto: "runs automatically on running jobs after refresh",
     pl_exports: "provides the job type to other plugins", pl_why: w => w.startsWith("needs plugin") ? `Not active: turn on ${w.replace(/needs plugin /, "")} first` : w.startsWith("missing local") ? `Not active: missing locally ${w.slice(15)}` : w.startsWith("load error") ? `Failed to load: ${w.slice(12)}` : "",
     pl_nomatch: "no matching plugins",
@@ -849,6 +871,8 @@ const I18N = {
     done_since: (a, b) => `${a} → ${b}`, done_exit: "Exit", done_end: "Ended", done_ran: "Ran",
     done_gone: "vanished", done_gone_tip: "Was running/pending last time, now in neither the queue nor the history (older than the history window, or SGE has not written its accounting record yet)",
     done_hint: "Success, failure and cancel all count · each cluster is compared with its own previous successful refresh · click a row to jump to it in Jobs",
+    rep_title: "Plugin reports", rep_hint: "Statistics plugins compute from past jobs (e.g. carbon footprint); switch them on/off and change their settings in the plugin center",
+    rep_days: "Period", rep_loading: "Computing…", rep_err: "Could not compute",
     hist_title: "Queue history", hist_hint: "From waitlog/jobs.csv · wait = start − eligible (dependencies met) · click a summary row to filter the jobs below",
     hist_d7: "Last 7 days", hist_d30: "Last 30 days", hist_d90: "Last 90 days", hist_d365: "Last year", hist_dall: "All",
     hist_search_ph: "Search job id / name / node / partition",
@@ -919,6 +943,8 @@ const I18N = {
     c_rank_head: "Position: where your jobs stand in the priority-ordered queue (left starts first)",
     rk_front: "← starts first", rk_back: "starts later →",
     rk_line: (a, u, p, m) => `${a} jobs ahead (${u} users) · your priority ${p}, others' median ${m}`,
+    rk_worst: h => `Worst case: starts within about ${h}`,
+    rk_ax_tip: "Scale = worst-case estimate (rough): how long until a job at this position starts at the latest, assuming every job ahead runs its full requested walltime and they start strictly in priority order, and running jobs also run to their walltime. Usually much sooner (most jobs end early, backfill lets small jobs fill gaps), but new higher-priority jobs can still get ahead of you. Ticks are log-spaced (1h, 2h, 6h, 12h, 1d, 2d, 4d, 1w ...)",
     c_rank_tip: (p, a, m, u, n) => `${p}: your best job is #${a} of ${m}, ${u} users ahead\nYour jobs queued here: ${n}`,
     c_hist_tip: (a, b, n) => `priority ${a} – ${b}: ${n} jobs of other users`, c_you_prio: p => `your priority ${p}`,
     c_others_median: m => `others' median ${m}`,
@@ -1028,6 +1054,26 @@ let treeOpen = loadPref("treeOpen", {});  // "集群|QoS" -> 展开/收起（没
 let detailOpen = new Set();      // 展开了"详情"（ls + tail 全文）的 job
 let requested = new Set();       // 这次打开页面已经请求过读取目录的 job
 let pendingInspect = new Set();
+// 目录详情（ls、文件结尾、插件结果）不跟 /api/jobs 一起发（太大，手机上打开慢）：展开的 job 才去拿
+let insFull = {}, insLoading = new Set();
+const insStamp = x => x ? `${x.at || ""}|${x.auto_at || ""}` : "";
+async function loadInspectDetail(keys){
+  keys = keys.filter(k => !insLoading.has(k));
+  if (!keys.length) return;
+  keys.forEach(k => insLoading.add(k));
+  try{
+    const d = await (await fetch("api/inspect_detail", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                        body: JSON.stringify({keys})})).json();
+    const sums = lastData.inspect || {};
+    // 服务器那边已经没有的（比如 job 刚消失）：记一个占位，免得一直重拿
+    keys.forEach(k => insFull[k] = d[k] || {...sums[k], error: t("not_read")});
+  }catch(e){
+    keys.forEach(k => insLoading.delete(k));
+    return;  // 服务器连不上：下次数据更新时再试
+  }
+  keys.forEach(k => insLoading.delete(k));
+  renderJobs();
+}
 let lastData = null;
 let jobsByKey = {};
 let groupOfJob = {};
@@ -1218,6 +1264,9 @@ document.addEventListener("touchstart", e => {
 document.addEventListener("scroll", () => { if (zoomEl.style.display === "block" && !zoomEl.classList.contains("pinned")) zoomEl.style.display = "none"; }, {passive: true});
 
 // ---- ⑤ + ② 集群卡片：分区占用 + 排位 ----
+// 没查到 QoS 时的说明：集群本来就没有 QoS（没开记账，qos_info 被关掉）就别让人去 config.yaml 里写
+const noQosKey = c => (c.features || []).includes("qos_info") ? "no_qos" : "no_qos_acct";
+
 function cardChart(c, ov, rankBy, fsParts, runBy){
   const W = 840, LX = 0, BX = 140, BW = 280, TX = BX + BW + 12;  // 右边文字英文更长，留够地方
   // 同名分区可能挂在好几个 QoS 下面：我的数加起来，预计等待取最快的
@@ -1229,6 +1278,10 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     a.h += ch.mine_held || 0; a.nv += ch.mine_never || 0;
     if (ch.ml && (!a.ml || ch.ml.wait[1] < a.ml.wait[1])) a.ml = ch.ml;
   }
+  // QoS 树是空的（没开记账的 Slurm 没有 QoS，又正好一个 job 都没有）：分区信息有的话照样每个分区画饼
+  if (!Object.keys(parts).length)
+    for (const [pn, info] of Object.entries(ov.partitions || {}))
+      if (info.hidden !== "config") parts[pn] = {r: 0, p: 0, d: 0, h: 0, nv: 0, ml: null};
   // 我在跑的 job 在每个分区占了多少 CPU / 节点（饼图里单独一块）
   const myUse = {}, myPendType = {};
   for (const j of lastData.jobs || []){
@@ -1302,9 +1355,11 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     const p = (ov.partitions || {})[name] || {}, a = parts[name], mu = myUse[name] || {cpu: 0, node: 0, gpu: 0};
     // GPU 分区按卡数；否则有 CPU 数就按 CPU（共享节点上我的 job 只占一部分），再不行按节点。
     // 还没有 GPU 占用数据（旧缓存 / sinfo 拿不到）时，分区在 GPU 池里或我在这里的 job 要 GPU，也按 GPU 算，饼图先空着
-    const gpuPart = (p.gpus && p.gpus.total) || (c.backlog && c.backlog.ok && (c.backlog.pools || []).some(pl => pl.partitions.includes(name)))
-      || (lastData.jobs || []).some(j => j.cluster === c.name && (j.partition || "").split(",").includes(name) && jobGpus(j) > 0);
-    const [n, unit, unitLabel] = p.gpus && p.gpus.total ? [p.gpus, "gpu", t("c_gpus")]
+    // pie_by: cpu（config.yaml，工作站这种 CPU 为主、顺带一块卡的）：饼图按 CPU，GPU 用量另起一行文字
+    const byCpu = c.pie_by === "cpu" && p.cpus && p.cpus.idle !== undefined;
+    const gpuPart = !byCpu && ((p.gpus && p.gpus.total) || (c.backlog && c.backlog.ok && (c.backlog.pools || []).some(pl => pl.partitions.includes(name)))
+      || (lastData.jobs || []).some(j => j.cluster === c.name && (j.partition || "").split(",").includes(name) && jobGpus(j) > 0));
+    const [n, unit, unitLabel] = !byCpu && p.gpus && p.gpus.total ? [p.gpus, "gpu", t("c_gpus")]
       : gpuPart ? [null, "gpu", t("c_gpus")]
       : p.cpus && p.cpus.idle !== undefined ? [p.cpus, "cpu", t("c_cpus")]
       : p.nodes && p.nodes.idle !== undefined ? [p.nodes, "node", t("c_nodes")] : [null, "cpu", t("c_cpus")];
@@ -1352,6 +1407,8 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
         + `${tip(t("c_no_nodes"))}/>`);
       useLine = `<div class="sm">${esc(t(gpuPart ? "c_no_gpus" : "c_no_nodes"))}${p.nodes && p.nodes.total ? ` · ${p.nodes.total} ${t("c_nodes")}` : ""}</div>`;
     }
+    if (byCpu && p.gpus && p.gpus.total)
+      useLine += `<div class="sm">${esc(t("c_use_line", Math.min(mu.gpu || 0, p.gpus.alloc), p.gpus.alloc, p.gpus.total, t("c_gpus")))}</div>`;
     const pkey = c.name + "|" + name, folded = !shownOf(name);
     return `<div class="pie" draggable="true" data-pie="${esc(pkey)}">`
       + `<button class="pie-mv" data-pie-move="${esc(pkey)}" data-to="${folded ? "show" : "fold"}" title="${esc(t(folded ? "pie_to_show" : "pie_to_fold"))}">${folded ? "↑" : "↓"}</button>`
@@ -1367,7 +1424,7 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     + (moreOpen && nMore ? `<div class="pies">${tiles.filter((_, i) => !isUsed[i]).join("")}</div>` : "") + `</div>`;
   let out = names.length ? `<div class="pies" data-drop="show" data-cluster="${esc(c.name)}">${tiles.filter((_, i) => isUsed[i]).join("")}</div>` + moreHtml
     // 饼图不写图例：鼠标放上去（手机上点一下）每块都有说明
-    : `<div class="empty">${t("no_qos")}</div>`;
+    : `<div class="empty">${t(noQosKey(c))}</div>`;
   // 排位：每个分区一条"队伍"（左边先开始）：绿 = 我在跑的，黄 = 我排队的 job 在队伍里的位置，蓝 = 别人排队的；
   // 用普通 HTML 画（不是缩放的 SVG），手机上字也是正常大小
   const load = pn => ((rankBy[pn] || {}).n || 0) + (runBy[pn] || 0);
@@ -1384,16 +1441,37 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       const ticks = r ? r.aheads.map(ah => `<i style="left:${(100 * ah / q).toFixed(2)}%;width:max(3px,${(100 / q).toFixed(2)}%)"></i>`).join("") : "";
       const bar = `<div class="rk-bar">${runW ? `<div class="rk-run" style="width:${runW}%"${tip(t("c_run_tip", pn, nr))}></div>` : ""}`
         + (q ? `<div class="rk-q"${tip(qtip)}>${ticks}</div>` : "") + `</div>`;
+      const ax = q ? rankAxis(st.worst_h, q, runW) : "";
+      const wh = r && st.worst_h ? st.worst_h[Math.min(r.best.ahead, st.worst_h.length - 1)] : null;
       const line = r && st.competing ? t("rk_line", r.best.ahead, r.best.users_ahead, kFmt(r.lo) + (kFmt(r.hi) !== kFmt(r.lo) ? "–" + kFmt(r.hi) : ""), kFmt(st.median))
         : r ? t("rank_alone", pn, r.n) : t("c_run_only", nr, st.competing || 0);
       return `<div class="rk"><div class="rk-h"><b>${esc(pn)}</b>${pos}<span class="muted">${esc(t("c_mine", a ? a.r : nr, a ? a.p - a.d - a.h - a.nv : r ? r.n : 0))}</span></div>`
-        + bar + (q ? `<div class="rk-ends"><span>${esc(t("rk_front"))}</span><span>${esc(t("rk_back"))}</span></div>` : "")
-        + `<div class="rk-line">${esc(line)}</div></div>`;
+        + bar + ax + (q ? `<div class="rk-ends"><span>${esc(t("rk_front"))}</span><span>${esc(t("rk_back"))}</span></div>` : "")
+        + `<div class="rk-line">${esc(line)}${wh !== null ? ` · <span${tip(t("rk_ax_tip"))}>${esc(t("rk_worst", wcFmt(wh)))}</span>` : ""}</div></div>`;
     });
     out += `<div class="sub">${esc(t("c_rank_head"))}</div>` + rows.join("")
       + legend([["", "background:var(--ok)", t("c_leg_run")], ["", "background:var(--warn)", t("c_leg_mine")], ["", "background:var(--rk-others)", t("c_leg_others")]]);
   }
   return `<div class="viz">${out}</div>`;
+}
+
+// 排位条下面的刻度：最坏估计（前面的都跑满 walltime）排到第 k 位要多久，刻度值按对数取
+const WC_TICKS = [1, 2, 6, 12, 24, 48, 96, 168, 336, 672, 1344, 2688];
+const wcFmt = h => h < 1 ? "<1h" : h < 24 ? Math.round(h) + "h" : h < 168 ? +(h / 24).toFixed(h < 72 ? 1 : 0) + "d"
+  : +(h / 168).toFixed(1) + "w";
+function rankAxis(wh, q, runW){  // runW：左边"我在跑的"那段占的 %，刻度只对齐排队那段
+  if (!wh || wh.length < 2) return "";
+  let last = -99;
+  const marks = [];
+  for (const T of WC_TICKS){
+    const k = wh.findIndex(h => h >= T);
+    if (k < 1) continue;  // 没到这么久，或者一开始就超过了
+    const x = 100 * Math.min(k, q) / q;
+    if (x - last < 7 || x > 97) continue;  // 太挤的不画
+    marks.push(`<i style="left:${x.toFixed(2)}%"><span>${esc(wcFmt(T))}</span></i>`);
+    last = x;
+  }
+  return marks.length ? `<div class="rk-ax"${runW ? ` style="margin-left:calc(${runW}% + 2px)"` : ""}${tip(t("rk_ax_tip"))}>${marks.join("")}</div>` : "";
 }
 
 // ---- ① Jobs：时间线 ----
@@ -1813,7 +1891,10 @@ function loopSummary(lp){
 }
 
 function detailRow(j){
-  const k = jobKey(j), ins = (lastData.inspect || {})[k], pending = pendingInspect.has(k);
+  const k = jobKey(j), sum = (lastData.inspect || {})[k], pending = pendingInspect.has(k);
+  const full = insFull[k] && insStamp(insFull[k]) === insStamp(sum) ? insFull[k] : null;
+  const ins = sum && !sum.error ? full : sum;
+  if (sum && !ins) return `<tr class="detail${j.stale ? " stale" : ""}"><td></td><td colspan="10"><div class="insp"><span class="muted">${t("reading")}</span></div></td></tr>`;
   const reload = `<button data-insp-reload="${esc(k)}"${pending ? " disabled" : ""}>${pending ? t("reading") : ins ? t("reread") : t("read")}</button>`;
   let body;
   if (!ins){
@@ -1893,6 +1974,9 @@ function renderJobs(){
   const ins = lastData.inspect || {};
   const need = wantInspect.filter(k => !ins[k] && !pendingInspect.has(k));
   if (need.length) requestInspect(need, false);
+  // 读过的：详情没拿过、或者后台又读了一次（时间变了）就去拿
+  const stale = wantInspect.filter(k => ins[k] && !ins[k].error && (!insFull[k] || insStamp(insFull[k]) !== insStamp(ins[k])));
+  if (stale.length) loadInspectDetail(stale);
 }
 
 // ---------------- QoS → 分区（合并了 QoS 面板、分区表和排队积压）----------------
@@ -2045,11 +2129,12 @@ function overviewCard(c){
   const dot = `<span class="dot" style="--c:${c.ok ? "var(--ok)" : c.need_input ? "var(--warn)" : "var(--bad)"}"></span>`;
   const authTag = c.need_input ? `<span class="tag auth">${t("need_2fa")}</span>` : "";
   if (c.never) return `<div class="card"><div class="card-h"><span class="dot" style="--c:var(--zero)"></span>${esc(c.name)}</div><div class="card-err" style="color:var(--muted)">${t("never_fetched")}</div></div>`;
-  const errHtml = c.ok ? "" : `<div class="card-err">${esc(tr(c.error) || "error")}</div>`
+  const errHtml = (c.ok ? "" : `<div class="card-err">${esc(tr(c.error) || "error")}</div>`)
     + (c.stale_since ? `<div class="stale-note">${t("stale_note", localTime(c.stale_since))}</div>` : "")
     // ssh 失败记录：连续失败时写在旧数据提示下面；成功了但 24 小时内失败过的也提一句
     + (c.ssh && c.ssh.fail_streak ? `<div class="stale-note">${esc(t("ssh_fails", c.ssh.fail_streak, c.ssh.fails_24h, c.ssh.tries_24h))}</div>`
-       : c.ssh && c.ssh.fails_24h ? `<div class="stale-note" style="color:var(--muted)">${esc(t("ssh_fails_24", c.ssh.fails_24h, c.ssh.tries_24h))}</div>` : "");
+       : c.ssh && c.ssh.fails_24h ? `<div class="stale-note" style="color:var(--muted)">${esc(t("ssh_fails_24", c.ssh.fails_24h, c.ssh.tries_24h))}</div>` : "")
+    + (c.notes || []).map(n => `<div class="stale-note" style="color:var(--muted)">${esc(tr(n))}</div>`).join("");
   if (!c.ok && !c.stale_since) return `<div class="card"><div class="card-h">${dot}${esc(c.name)}${authTag}</div>${errHtml}</div>`;
   const ov = c.overview || {groups: (c.qos || []).map(q => ({qos: q.name, children: []})), other: [], partitions: {}, part_info: false};
   const qrow = Object.fromEntries((c.qos || []).map(q => [q.name, q]));
@@ -2189,7 +2274,7 @@ function overviewCard(c){
   const spinning = ((lastProgress || {}).refreshing || []).includes(c.name);
   const refBtn = `<button class="cref${spinning ? " spin" : ""}" data-refresh="${esc(c.name)}" title="${esc(t(spinning ? "refreshing_one" : "refresh_one", c.name))}"><span>↻</span></button>`;
   return `<div class="card">
-    <div class="card-h">${dot}${esc(c.name)}${authTag}<span class="muted">${t("mine_summary", mr, mp, mdr, md - mdr, mh, mnv)}</span><span class="muted at">${c.ok ? t("data_at", localTime(c.at)) + blAt : ""}</span>${refBtn}</div>
+    <div class="card-h">${dot}<span${c.sched_version ? ` title="${esc(c.scheduler + " " + c.sched_version)}"` : ""}>${esc(c.name)}</span>${authTag}<span class="muted">${t("mine_summary", mr, mp, mdr, md - mdr, mh, mnv)}</span><span class="muted at">${c.ok ? t("data_at", localTime(c.at)) + blAt : ""}</span>${refBtn}</div>
     ${errHtml}
     ${ov.part_info || !parts.length ? "" : `<div class="stale-note" style="color:var(--muted)">${esc(t("part_no_info", c))}</div>`}
     ${isChart("ov") && vizOk ? cardChart(c, ov, rankBy, fsParts, runBy) : `<table class="qos">
@@ -2199,7 +2284,7 @@ function overviewCard(c){
         ${col.cpus ? `<th title="${esc(t("nodes_tip"))}">${t("th_cpus2")}</th>` : ""}
         ${col.wait ? `<th title="${esc(t("th_wait_tip"))}">${t("th_wait")}</th>` : ""}
         <th>${t("th_tlimit")}</th>${col.lim ? `<th>${t("th_limits")}</th>` : ""}</tr></thead>
-      <tbody>${rows.join("") || `<tr><td colspan="${nCols}" class="empty">${t("no_qos")}</td></tr>`}</tbody>
+      <tbody>${rows.join("") || `<tr><td colspan="${nCols}" class="empty">${t(noQosKey(c))}</td></tr>`}</tbody>
     </table>`}${foot}</div>`;
 }
 
@@ -2330,7 +2415,7 @@ function render(){
   lastData.jobs.forEach(j => jobsByKey[jobKey(j)] = j);
   pendingInspect = new Set(lastData.inspect_pending || []);
   renderViewBtns();
-  renderFilters(); renderAlerts(); renderErrors(); renderOverview(); renderModel(); renderDone(); renderJobs(); renderUpdated(); renderAuto();
+  renderFilters(); renderAlerts(); renderErrors(); renderOverview(); renderModel(); renderDone(); renderJobs(); renderReports(); renderUpdated(); renderAuto();
 }
 
 function setFilter(k, v){ filters[k] = v; savePref("filters", {...filters, search: ""}); render(); }
@@ -2548,6 +2633,49 @@ document.getElementById("mlTrain").addEventListener("click", async () => {
 });
 
 // ---------------- 排队历史 ----------------
+// ---------------- 插件报告（MANIFEST 里有 "report" 的插件，比如碳足迹）----------------
+// 报告格式：{title, period, cards: [{label, value, tip}], tables: [{title, columns, rows}], notes: [...]}；字符串可以是 {zh, en}
+let repCollapsed = loadPref("repCollapsed", true), repDays = loadPref("repDays", "30"), repData = {}, repFor = "";
+function renderReports(){
+  const list = (lastData && lastData.reports) || [];
+  document.getElementById("repSec").style.display = list.length ? "" : "none";
+  document.getElementById("repToggle").textContent = repCollapsed ? t("expand") : t("collapse");
+  const wrap = document.getElementById("repWrap");
+  wrap.style.display = repCollapsed ? "none" : "";
+  if (repCollapsed || !list.length) return;
+  const stamp = list.map(r => r.name).join(",") + "|" + repDays + "|" + (lastData.updated_at || "");
+  if (stamp !== repFor){ repFor = stamp; list.forEach(r => loadReport(r.name)); }
+  const days = [["7", "hist_d7"], ["30", "hist_d30"], ["90", "hist_d90"], ["365", "hist_d365"], ["", "hist_dall"]];
+  const sel = `<div class="hist-ctl"><span class="muted">${t("rep_days")}</span><select id="repDays">${days.map(([v, k]) =>
+    `<option value="${v}"${v === repDays ? " selected" : ""}>${t(k)}</option>`).join("")}</select></div>`;
+  wrap.innerHTML = sel + list.map(r => {
+    const d = repData[r.name], title = lang === "zh" && r.title_zh ? r.title_zh : r.title;
+    let body;
+    if (!d) body = `<span class="muted">${t("rep_loading")}</span>`;
+    else if (!d.ok) body = `<span class="bad-tag">${esc(tr(d.error) || t("rep_err"))}</span>`;
+    else {
+      body = (d.period ? `<div class="muted">${esc(tr(d.period))}</div>` : "")
+        + ((d.cards || []).length ? `<div class="rep-cards">${d.cards.map(c => `<div class="rep-card"${c.tip ? tip(tr(c.tip)) : ""}><div class="v">${esc(tr(c.value))}</div><div class="l">${esc(tr(c.label))}</div></div>`).join("")}</div>` : "")
+        + (d.tables || []).map(tb => `<h4>${esc(tr(tb.title))}</h4><div class="tablewrap"><table><thead><tr>${tb.columns.map(c => `<th>${esc(tr(c))}</th>`).join("")}</tr></thead><tbody>`
+          + tb.rows.map(row => `<tr>${row.map(x => `<td>${esc(x === null || x === undefined ? "—" : tr(x))}</td>`).join("")}</tr>`).join("") + `</tbody></table></div>`).join("")
+        + ((d.notes || []).length ? `<div class="muted rep-notes">${d.notes.map(n => `<div>${esc(tr(n))}</div>`).join("")}</div>` : "");
+    }
+    return `<div class="card rep"><h3>${esc(title)}</h3>${body}</div>`;
+  }).join("");
+}
+async function loadReport(name){
+  try{ repData[name] = await (await fetch(`api/report/${encodeURIComponent(name)}?days=${repDays}`)).json(); }
+  catch(e){ repData[name] = {ok: false, error: String(e)}; }
+  renderReports();
+}
+document.getElementById("repToggle").addEventListener("click", () => {
+  repCollapsed = !repCollapsed; savePref("repCollapsed", repCollapsed); repFor = ""; renderReports();
+});
+document.getElementById("repWrap").addEventListener("change", e => {
+  if (e.target.id !== "repDays") return;
+  repDays = e.target.value; savePref("repDays", repDays); repData = {}; repFor = ""; renderReports();
+});
+
 let histCollapsed = loadPref("histCollapsed", true);
 let hist = Object.assign({days: "30", cluster: "", qos: ""}, loadPref("hist", {}), {search: ""});
 let histData = null, histSeq = 0, histFor = null;
@@ -2782,7 +2910,7 @@ function renderPlugins(){
       + (remote.length ? `<div class="req">${esc(t("pl_remote"))}: ${pills(remote)} ${remoteState}${hint}</div>` : "")
       + (sets ? `<div class="sets">${sets}</div>` : "") + `</div>`;
   };
-  const cats = ["general", "vasp", "lammps", "codes", "fem", "slurm"], names = t("pl_cat");
+  const cats = ["general", "vasp", "lammps", "codes", "md", "fem", "climate", "slurm"], names = t("pl_cat");
   const groups = {}, q = (document.getElementById("plSearch").value || "").trim().toLowerCase();
   const hay = p => [p.name, p.displayName, p.description, p.category, names[p.category] || "", ...(p.tags || []), ...(p.applies || [])].join(" ").toLowerCase();
   const shown = plData.plugins.filter(p => !q || q.split(/\s+/).every(w => hay(p).includes(w)));

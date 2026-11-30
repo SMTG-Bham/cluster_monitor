@@ -61,6 +61,16 @@ SPRIO_FIELDS = ["jobid", "pname", "user", "priority"] + PRIO_FACTORS + ["qos_nam
 SPRIO_FORMAT = "%i|%r|%u|%Y|%A|%B|%F|%J|%P|%Q|%S|%n"
 SPRIO_W_FORMAT = "%A|%B|%F|%J|%P|%Q|%S"
 
+# 新写法从哪个版本开始有（版本不知道或更老时用后面的老写法，所有版本都能跑）
+SINCE = {
+    "squeue_me": (20, 11),    # squeue --me（老写法：-u $(id -un)）
+    "fmt_suffix": (20, 11),   # sinfo -O 'Field:0|'：宽度 0 = 不截断，| 作分隔符（老写法：定宽 + awk 换成 |）
+}
+PGPU_FIELDS = ["NodeList", "Partition", "Gres", "GresUsed", "StateCompact", "CPUsState"]
+
+NO_ACCOUNTING = re.compile(r"accounting storage is disabled|accounting_storage/none", re.I)
+NO_MULTIFACTOR = re.compile(r"not running a supported priority plugin|priority/basic", re.I)
+
 QOS_LIMIT_FIELDS = ["name", "max_jobs_pu", "max_submit_pu", "max_wall", "max_tres_pu"]
 QOS_LIMIT_FORMAT = "Name,MaxJobsPU,MaxSubmitPU,MaxWall,MaxTRESPU"
 
@@ -77,12 +87,16 @@ class Slurm(Scheduler):
                           "partition_info", "fairshare"})
 
     def steps(self, want):
-        steps = [("SQUEUE", f"squeue --me -h -o '{SQUEUE_FORMAT}'")]
+        me = "--me" if self.at_least(*SINCE["squeue_me"]) else "-u $(id -un)"
+        steps = [("VERSION", "sinfo --version"),
+                 ("SQUEUE", f"squeue {me} -h -o '{SQUEUE_FORMAT}'")]
         if self.has("history"):
-            steps.append(("SACCT", f"sacct -X --starttime=now-{want['history_hours']}hours "
+            # 起始时间写成集群本地的绝对时间：now-48hours 这种写法老版本（19.05）不认
+            since = f'"$(date -d "{int(want["history_hours"])} hours ago" +%Y-%m-%dT%H:%M:%S)"'
+            steps.append(("SACCT", f"sacct -X --starttime={since} "
                                    f"-o {SACCT_FORMAT} --parsable2 --noheader"))
             # 资源效率：TotalCPU 在 job 那一行，内存峰值 MaxRSS 只在 .batch 等 step 行里，所以这条不加 -X
-            steps.append(("SACCT_EFF", f"sacct --starttime=now-{want['history_hours']}hours "
+            steps.append(("SACCT_EFF", f"sacct --starttime={since} "
                                        "-o JobID,TotalCPU,MaxRSS,AllocCPUS --parsable2 --noheader"))
         if want.get("load"):
             # 全集群（所有用户）每个 QoS × 分区的 running/pending 数，用来判断哪里比较空。
@@ -94,7 +108,7 @@ class Slurm(Scheduler):
             # 每个分区允许哪些 QoS、分区自己的 QoS、总节点/核数（有的集群不让 sinfo，但让 scontrol）
             steps.append(("PINFO", "scontrol show partition -o"))
             # 每个节点的 GPU 总数 / 已用 / 状态（饼图里 GPU 分区按卡数算）；':0|' = 不截断、用 | 分隔
-            steps.append(("PGPU", "sinfo -h -N -O 'NodeList:0|,Partition:0|,Gres:0|,GresUsed:0|,StateCompact:0|,CPUsState:0'"))
+            steps.append(("PGPU", self.pgpu_cmd()))
             # 调度器：回填每轮测到第几个 job、队列多长（排得太后面的 job 回填根本轮不到）
             steps.append(("SDIAG", "sdiag 2>/dev/null | grep -E 'Last depth cycle|Last queue length'"))
         if want.get("qos_info"):
@@ -111,12 +125,41 @@ class Slurm(Scheduler):
             steps.extend(backlog.COMMANDS)
         return steps
 
+    def pgpu_cmd(self):
+        if self.at_least(*SINCE["fmt_suffix"]):
+            return "sinfo -h -N -O '" + ",".join(f"{f}:0|" for f in PGPU_FIELDS[:-1]) + f",{PGPU_FIELDS[-1]}:0'"
+        # 老版本不认 | 后缀：每列给足宽度（这几列的值里都没有空格），再把空白换成 |
+        return ("sinfo -h -N -O '" + ",".join(f"{f}:300" for f in PGPU_FIELDS) + "'"
+                " | awk -v OFS='|' '{$1=$1; print}'")
+
+    def parse_version(self, sections):
+        m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", " ".join(sections.get("VERSION", [])))
+        return tuple(int(x) for x in m.groups() if x is not None) if m else None
+
     def required_sections(self):
         return {"SQUEUE", "SACCT"} if self.has("history") else {"SQUEUE"}
 
     def optional_sections(self):
         # 比如 bluebear：sinfo 报 slurm_load_node: Access/permission denied
-        return {"PART", "PINFO", "PGPU", "SDIAG", "SACCT_EFF", "SSHARE", "SPRIO_W", "SPRIO", "PDREASON"}
+        return {"VERSION", "PART", "PINFO", "PGPU", "SDIAG", "SACCT_EFF", "SSHARE", "SPRIO_W", "SPRIO", "PDREASON"}
+
+    def unavailable(self, stderr, failed):
+        # 没装 slurmdbd（AccountingStorageType=accounting_storage/none，比如工作站上的单机 Slurm）：
+        #   sacct: "Slurm accounting storage is disabled"
+        #   sacctmgr / sshare: "not running a supported accounting_storage plugin (accounting_storage/none)"
+        # 只认这种明确的"没开"，"Unable to connect to slurmdbd" 这类可能是临时故障，不算
+        off = {}
+        if failed & {"SACCT", "ASSOC", "QOS"} and NO_ACCOUNTING.search(stderr):
+            why = ("没开作业记账（没有 slurmdbd）：看不到已结束作业的结果和 QoS 限额，"
+                   "从队列里消失的作业只能记为状态未知",
+                   "job accounting is off (no slurmdbd): no results for finished jobs and no QoS limits; "
+                   "jobs that leave the queue are shown as state unknown")
+            off.update({"history": why, "qos_info": why})
+        if failed & {"SPRIO", "SPRIO_W"} and NO_MULTIFACTOR.search(stderr):
+            off["fairshare"] = ("优先级插件是 priority/basic（先到先得），没有 fairshare / 优先级分项",
+                                "priority plugin is priority/basic (first come, first served): "
+                                "no fairshare or priority factors")
+        return off
 
     def parse_jobs(self, sections, prev_jobs):
         name = self.cluster["name"]
@@ -211,6 +254,13 @@ class Slurm(Scheduler):
     def estimate_job(self, job, model):
         return backlog.estimate_job(job, model)
 
+    def add_worst_case(self, fairshare, model):
+        """每个分区的排位 -> 最坏开始时间（backlog.worst_case），画排位条下面的刻度"""
+        for p, order in fairshare.get("order", {}).items():
+            hours = backlog.worst_case(model, order, p)
+            if hours and p in fairshare["partitions"]:
+                fairshare["partitions"][p]["worst_h"] = hours
+
 
 def parse_dependency(dep_raw):
     """squeue 的 %E 字段形如 'afterok:12345(unfulfilled),afterany:12346_*' 或 '(null)'。
@@ -233,6 +283,14 @@ def parse_dependency(dep_raw):
     return deps
 
 
+def bogus_nodes(nnodes, cpus):
+    """老版本（19.05）排队中 / 被 hold 的 job 的节点数可能是没意义的数（实测 58253）：比 CPU 数还多就当不知道"""
+    try:
+        return int(nnodes) > max(int(cpus), 1)
+    except (TypeError, ValueError):
+        return False
+
+
 def parse_squeue(lines, cluster_name):
     jobs = {}
     for rec in parse_lines(lines, SQUEUE_FIELDS):
@@ -242,11 +300,12 @@ def parse_squeue(lines, cluster_name):
             "cluster": cluster_name,
             "name": rec["name"],
             "partition": rec["partition"],
-            "qos": rec["qos"],
+            # 没开记账的 Slurm 没有 QoS（squeue 给 (null)）：记成 "-"，概览照样按它分组，8786 里 - 本来就表示空
+            "qos": "-" if rec["qos"] in ("", "(null)") else rec["qos"],
             "state": state,
             "time_used": rec["time"],
             "time_limit": rec["timelimit"],
-            "nnodes": rec["nnodes"],
+            "nnodes": "" if bogus_nodes(rec["nnodes"], rec["cpus"]) else rec["nnodes"],
             "nodelist": rec["nodelist_reason"] if state in ACTIVE else "",
             "reason": rec["nodelist_reason"].strip("()") if state not in ACTIVE else "",
             "submit": clean_time(rec["submit"]),
@@ -493,7 +552,7 @@ def parse_fairshare(sections, jobs):
             if "|" in line and not_competing(line.split("|", 1)[1])}
 
     # 别人参与排序的 job：每个分区按 (优先级高, jobid 小) 排好；每个用户在每个分区最靠前的位置
-    queue, best, users = {}, {}, {}
+    queue, best, users, order = {}, {}, {}, {}
     for r in rows:
         if r["user"] in me:
             continue
@@ -502,6 +561,7 @@ def parse_fairshare(sections, jobs):
             continue
         key = (-r["priority"], sort_jobid(r["jobid"]))
         queue.setdefault(r["pname"], []).append(key)
+        order.setdefault(r["pname"], []).append((key, r["jobid"]))
         b = best.setdefault(r["pname"], {})
         b[r["user"]] = min(b.get(r["user"], key), key)
     for keys in queue.values():
@@ -527,4 +587,5 @@ def parse_fairshare(sections, jobs):
     return {"accounts": accounts, "weights": weights, "sees_others": bool(users),
             "users": {"with_pending": len(users), "higher_fairshare": sum(v > my_fs for v in users.values()),
                       "my_fairshare_points": my_fs},
-            "partitions": parts, "jobs": out}
+            "partitions": parts, "jobs": out,
+            "order": {p: [jid for _, jid in sorted(v)] for p, v in order.items()}}  # 给 worst_case 用，app.py 用完删掉

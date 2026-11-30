@@ -86,6 +86,14 @@ clusters:
   #     - vasp.out
   #     - "*.o{id}"       # SGE 的输出文件：job名.o12345
 
+  # 本机（工作站）上的 Slurm：命令直接在本机跑，不走 ssh
+  # - name: workstation
+  #   ssh_host: local     # local = 调度器就在跑 dashboard 的这台机器上
+  #   pie_by: cpu         # CPU 为主、顺带一两块卡：饼图按 CPU，GPU 用量另起一行
+  #   enabled: false
+  # 老版本 Slurm（比如 Ubuntu 20.04 自带的 19.05）、没有 slurmdbd（sacct 用不了）、优先级是 priority/basic
+  # 都会自动认出来：按版本挑命令写法，做不到的功能关掉并在卡片上说明，不用手动写 disable
+
 # 刷新方式：默认不自动刷新，网页上点"立即刷新"才去 SSH 拉数据。
 # 网页和 SSH 是解耦的：打开网页立刻显示上一次的数据（存在 .dashboard_cache.json），
 # 刷新 / 读目录都在后台按顺序一个个执行，网页上方有进度条。
@@ -191,6 +199,15 @@ never_run_reasons:
 # SSH 单次命令超时（秒）
 ssh_timeout_seconds: 15
 
+# 本地数据存在哪：sqlite（默认，Python 自带，不用装；waitlog/waitlog.sqlite + .dashboard_cache.sqlite，刷新时只写变了的行）
+# 或 files（原来的 CSV / JSON）。第一次用 sqlite 时自动导入已有的 CSV / JSON，原文件不动；python waitlog.py export 导出 CSV
+# Where local data lives: sqlite (default, built into Python) or files (the old CSV / JSON)
+# storage: sqlite
+
+# 刷新时最多几个集群同时 ssh（每个集群还是一次 ssh）；1 = 一个接一个
+# How many clusters are refreshed at the same time (still one ssh per cluster); 1 = one after another
+refresh_parallel: 8
+
 # Flask 监听地址和端口
 # 只在本机用：127.0.0.1（默认，更安全）
 # 想在同一局域网内用手机/其他机器打开：改成 0.0.0.0（注意：job名字等信息就暴露在局域网了）
@@ -213,6 +230,8 @@ mcp_port: 8788
 # plugins_disabled: [vasp_status]
 # plugin_dirs: [~/my_dashboard_plugins]
 # plugin_options: {vasp_status: {stale_minutes: 120}, job_type: {auto_check_running: true, auto_max_dirs: 20}}
+# 碳足迹插件按集群的参数（CPU TDP / 每颗核数、超线程、机房 PUE），例如 / carbon plugin per-cluster values, e.g.
+# plugin_options: {carbon: {core_watts_by: "mycluster/gpu*=7.0, mycluster=7.5", threads_per_core_by: "mycluster/cpu*=2", pue_by_cluster: "mycluster=1.2"}}
 # plugin_python: python3       # 集群上跑插件脚本的 python（也可以在某个集群下面单独写 plugin_python，比如 conda 环境）
 # plugin_timeout_seconds: 20   # 每个插件的命令最多跑多久（插件的 MANIFEST["remote"]["timeout"] 可以自己定）
 # plugin_output_kb: 64          # 每个插件的输出最多收多少

@@ -1,6 +1,10 @@
 config.yaml
 config.yaml.bak.*
 .dashboard_cache.json
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
 .dashboard_cache.json.tmp
 .dashboard_settings.json
 .dashboard_settings.json.tmp

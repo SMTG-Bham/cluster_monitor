@@ -52,6 +52,7 @@ CATALOG = [
     {"type": "cp2k", "grep": {"glob": ["*.inp", "*.in"], "regex": "^[[:space:]]*&FORCE_EVAL", "icase": True}},
     {"type": "qe", "grep": {"glob": ["*.in", "*.pwi", "*.inp"], "regex": "^[[:space:]]*&CONTROL", "icase": True}},
     {"type": "qe", "grep": {"glob": ["*.out", "*.log", "*.pwo"], "regex": "Program PWSCF"}},
+    {"type": "qe", "grep": {"glob": ["*.in", "*.inp"], "regex": "^[[:space:]]*&(inputph|inputpp|projwfc|dos|bands|path)", "icase": True}},
     {"type": "gaussian", "files_any": ["*.gjf"]},
     {"type": "gaussian", "grep": {"glob": ["*.com"], "regex": "^[[:space:]]*#[pPnNtT]?[[:space:]]"}},
     {"type": "gaussian", "grep": {"glob": ["*.log", "*.out"], "regex": "Entering Gaussian System|Gaussian, Inc\\."}},
@@ -67,9 +68,13 @@ CATALOG = [
 ]
 
 
+def _q(pat):
+    return pat if any(c in pat for c in "*?[") else shlex.quote(pat)
+
+
 def _exists(pat):
-    q = pat if any(c in pat for c in "*?[") else shlex.quote(pat)
-    return f'[ -n "$(ls -d -- {q} 2>/dev/null | head -n 1)" ]'
+    # __hx（remote() 开头定义）：shell 自己展开通配符再 [ -e ]，不 fork（几十条规则 × 几十个目录，ls 会慢）
+    return f"__hx {_q(pat)}"
 
 
 def rule_test(rule, opts):
@@ -83,7 +88,9 @@ def rule_test(rule, opts):
         names = " -o ".join(f"-name {shlex.quote(x)}" for x in g["glob"])
         kb = int(opts.get("grep_max_kb") or 100)
         flags = "-lE" + ("i" if g.get("icase") else "")
-        test = (f'[ -n "$(find . -maxdepth 1 -type f -size -{kb}k \\( {names} \\) -print0 2>/dev/null '
+        # 先看有没有这种文件（不 fork），有才 find + grep
+        test = (f'__hx {" ".join(_q(x) for x in g["glob"])} && '
+                f'[ -n "$(find . -maxdepth 1 -type f -size -{kb}k \\( {names} \\) -print0 2>/dev/null '
                 f'| xargs -0 -r grep {flags} -m 1 -- {shlex.quote(g["regex"])} 2>/dev/null | head -n 1)" ]')
         return test, "signature:" + g["regex"][:40]
     return None, None
@@ -91,7 +98,7 @@ def rule_test(rule, opts):
 
 def remote(options, registry=None):
     rules = CATALOG + (registry.detect_rules() if registry else [])
-    lines = ['T=""']
+    lines = ['__hx() { for __f in "$@"; do [ -e "$__f" ] && return 0; done; return 1; }', 'T=""']
     for r in rules:
         test, ev = rule_test(r, options)
         if not test:

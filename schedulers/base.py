@@ -57,6 +57,17 @@ class Scheduler(ABC):
     def has(self, feature):
         return feature in self.features
 
+    # 调度器版本（tuple，比如 (19, 5, 5)）：Backend 从上一次刷新的 VERSION 段记下来，steps() 按它挑命令写法。
+    # 不知道版本时（重启后第一次刷新）用老写法，新旧版本都能跑
+    version = None
+
+    def at_least(self, *v):
+        return self.version is not None and tuple(self.version) >= v
+
+    def parse_version(self, sections):
+        """从刷新输出里读出版本 tuple；不支持就返回 None"""
+        return None
+
     # ---------------- 子类必须实现 ----------------
     @abstractmethod
     def steps(self, want):
@@ -102,6 +113,11 @@ class Scheduler(ABC):
         """失败了也不在页面上报错的段（比如有的集群不让用 sinfo，卡片里会说明）"""
         return set()
 
+    def unavailable(self, stderr, failed):
+        """从这次刷新的报错里认出集群根本做不到的功能（不是临时故障），返回 {feature: (zh, en) 说明}。
+        Backend 会在这个集群上关掉它们（到重启为止），不再跑那些命令，只在卡片上留一条说明。"""
+        return {}
+
     def parse_qos_info(self, sections):
         """{"assoc": [能用的 QoS], "limits": {qos: {max_jobs_pu, max_submit_pu, max_wall, max_tres_pu}}}"""
         return {"assoc": [], "limits": {}}
@@ -136,6 +152,9 @@ class Scheduler(ABC):
 
     def estimate_job(self, job, model):
         return None
+
+    def add_worst_case(self, fairshare, model):
+        """在 fairshare["partitions"][p] 里加 worst_h（排位 -> 最坏开始时间）；做不到就什么都不做"""
 
 
 # ---------------- 子类共用的小工具 ----------------

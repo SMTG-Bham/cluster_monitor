@@ -23,7 +23,10 @@ HPC Job Dashboard
 有效期内时也能用；过期了会显示"需要输入"，在终端里手动 ssh 登录一次再点"立即刷新"。
 """
 
+import concurrent.futures
 import fnmatch
+import gzip
+import hashlib
 import ipaddress
 import json
 import os
@@ -44,6 +47,7 @@ import pluginhost
 import predictor
 import schedulers
 import sshutil
+import storage
 import waitlog
 import textview
 from i18n import L, as_l, prefixed, suffixed
@@ -55,7 +59,22 @@ if sys.stdout is None:  # Windows 计划任务用 pythonw 跑，没有控制台�
     sys.stdout = sys.stderr = open(os.path.join(APP_DIR, "dashboard.log"), "a", encoding="utf-8", buffering=1)
 CONFIG_PATH = os.path.join(APP_DIR, "config.yaml")
 EXAMPLE_CONFIG_PATH = os.path.join(APP_DIR, "config.example.yaml")
-CACHE_PATH = os.path.join(APP_DIR, ".dashboard_cache.json")
+CACHE_PATH = os.path.join(APP_DIR, ".dashboard_cache.json")  # storage: files 时用；SQLite 时只在第一次导入
+CACHE_DB = os.path.join(APP_DIR, ".dashboard_cache.sqlite")
+# 缓存里按 "字段<TAB>键" 一条条存（只写变了的）；last_refresh 单独一条。目录的键里有 \0（dir_key），存的时候换成 \x1f
+CACHE_FIELDS = ("last_good", "results", "inspect_dirs", "inspect_job_err", "qos_info", "backlog", "ssh_log")
+
+
+def cache_key(field, k):
+    return f"{field}\t{str(k).replace(chr(0), chr(31))}"
+
+
+def cache_key_split(key):
+    """-> (字段, 原来的键)；也认最早用 \0 分隔的写法"""
+    field, sep, sub = key.partition("\t")
+    if not sep:
+        field, _, sub = key.partition("\0")
+    return field, sub.replace(chr(31), chr(0))
 # 网页上改的设置（目前只有自动刷新间隔），比 config.yaml 优先
 SETTINGS_PATH = os.path.join(APP_DIR, ".dashboard_settings.json")
 INSPECT_CHUNK = 8  # 每次 SSH 看几个目录
@@ -135,6 +154,11 @@ def run_ssh(ssh_host, remote_cmd, timeout):
     return True, proc.stdout, proc.stderr.strip()
 
 
+# 功能 -> 它用到的刷新段（功能被自动关掉时，这些段失败不再单独报错）
+FEATURE_SECTIONS = {"history": ("SACCT", "SACCT_EFF"), "qos_info": ("ASSOC", "QOS"),
+                    "fairshare": ("SSHARE", "SPRIO_W", "SPRIO", "PDREASON")}
+
+
 def build_remote_cmd(steps):
     """把所有要跑的命令拼成一次 SSH，用 @@SECTION 标记分段（省掉多次 SSH 握手）。
     某条命令失败时输出 @@ERR <section>，不影响其它段。"""
@@ -212,6 +236,15 @@ class Backend:
         self.queue = deque()  # 待执行任务 {"kind", "label", "steps", ...}
         self.current = None  # 正在执行的任务
         self.step_label = ""  # 正在执行的那一步
+        self.activity = {}  # 并行刷新时每个集群在做什么：cluster name -> 标签（拼成 step_label）
+        self.model_lock = threading.Lock()  # 并行刷新时 预测 / 写 waitlog 一个一个来
+        self.save_lock = threading.Lock()  # 几个线程同时 save_cache 时别抢同一个 .tmp
+        # 存储：默认 SQLite（storage.py，Python 自带）；storage: files 或者没有 sqlite3 时用原来的 JSON / CSV 文件
+        self.use_sqlite = str(config.get("storage") or "sqlite").lower() != "files" and storage.available()
+        if str(config.get("storage") or "sqlite").lower() != "files" and not storage.available():
+            print("storage: this Python has no sqlite3, using plain files (JSON cache, CSV waitlog)")
+        self.cache_store = storage.Store(CACHE_DB) if self.use_sqlite else None
+        self._saved = {}  # 缓存里每条现在存的内容的 hash：没变的不重写
         self.batch_total = 0  # 这一批（从空闲到再次空闲）一共多少步，给进度条用
         self.refresh_left = []  # 正在跑的刷新里还没刷完的集群（卡片上的刷新按钮转圈用）
         self.batch_done = 0
@@ -219,6 +252,10 @@ class Backend:
         self.last_refresh = None
         self.results = {}  # cluster name -> 给前端的集群结果（连不上时是旧数据 + 错误）
         self.last_good = {}  # cluster name -> 上一次成功的结果
+        # cluster name -> {feature: (zh, en)}：刷新时从报错认出来集群做不到的功能（比如没有 slurmdbd 就没有 sacct），
+        # 到重启为止不再跑那些命令，卡片上只留一条说明（Scheduler.unavailable）
+        self.auto_off = {}
+        self.sched_version = {}  # cluster name -> 调度器版本 tuple（Scheduler.version）
         # 目录信息按 (集群, 目录) 存：多个 job 共用一个目录时只读一次
         self.inspect_dirs = {}  # dir_key -> {"dir", "exists", "size_kb", "ls", "files", "at"}
         self.inspect_job_err = {}  # "cluster:jobid" -> {"error", "at"}（比如没有工作目录信息）
@@ -240,7 +277,7 @@ class Backend:
         self.backup_dir = os.path.join(APP_DIR, config.get("waitlog_backup_dir", "waitlog_backups"))
         self.waitlog_full = None  # 超过 waitlog_max_mb 时：{"size_mb", "limit_mb"}，不再写入
         if config.get("waitlog", True):
-            self.waitlog = waitlog.WaitLog(self.waitlog_dir)
+            self.waitlog = waitlog.WaitLog(self.waitlog_dir, sqlite=self.use_sqlite)
             self.check_waitlog_size()
         # 排队等待预测（predictor.py）：用 waitlog 训练，网页上点按钮训练 / 更新
         self.predictor = None
@@ -269,6 +306,22 @@ class Backend:
 
     # ---------------- 磁盘缓存：重启后网页立刻有上次的数据 ----------------
     def load_cache(self):
+        if self.cache_store:
+            kv = self.cache_store.kv_all()
+            if kv:
+                for k, s in kv.items():
+                    try:
+                        v = json.loads(s)
+                    except ValueError:
+                        continue
+                    field, sub = cache_key_split(k)
+                    if field in CACHE_FIELDS and sub:
+                        getattr(self, field)[sub] = v
+                    elif k == "last_refresh":
+                        self.last_refresh = v
+                    self._saved[k] = hash(s)
+                return
+            # SQLite 还是空的：第一次，从原来的 JSON 缓存读（下次保存就写进 SQLite；JSON 文件不动）
         try:
             with open(CACHE_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -284,6 +337,23 @@ class Backend:
         self.ssh_log = data.get("ssh_log", {})
 
     def save_cache(self):
+        if self.cache_store:
+            with self.lock:
+                entries = {cache_key(field, k): json.dumps(v, ensure_ascii=False)
+                           for field in CACHE_FIELDS for k, v in getattr(self, field).items()}
+                entries["last_refresh"] = json.dumps(self.last_refresh)
+            with self.save_lock:
+                put = {k: s for k, s in entries.items() if self._saved.get(k) != hash(s)}
+                gone = [k for k in self._saved if k not in entries]
+                try:
+                    self.cache_store.kv_write(put, gone)
+                except Exception as e:  # noqa: BLE001  缓存写不进去不影响别的
+                    print(f"cache: {type(e).__name__}: {e}")
+                    return
+                for k in gone:
+                    self._saved.pop(k, None)
+                self._saved.update({k: hash(s) for k, s in put.items()})
+            return
         with self.lock:
             data = json.dumps({
                 "last_good": self.last_good, "results": self.results,
@@ -292,12 +362,13 @@ class Backend:
                 "last_refresh": self.last_refresh, "ssh_log": self.ssh_log,
             }, ensure_ascii=False)
         tmp = CACHE_PATH + ".tmp"
-        try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(data)
-            os.replace(tmp, CACHE_PATH)
-        except OSError:
-            pass
+        with self.save_lock:
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(data)
+                os.replace(tmp, CACHE_PATH)
+            except OSError:
+                pass
 
     # ---------------- 任务队列 ----------------
     def _enqueue(self, task):
@@ -397,6 +468,7 @@ class Backend:
                 with self.lock:
                     self.current = None
                     self.step_label = ""
+                    self.activity = {}
                     if not self.queue:
                         self.batch_total = self.batch_done = 0
                     self.version += 1
@@ -405,6 +477,18 @@ class Backend:
     def _step(self, label):
         with self.lock:
             self.step_label = label
+            self.version += 1
+
+    def _activity(self, cluster, label=None):
+        """并行刷新：记下 / 清掉某个集群正在做的事，进度条显示所有在做的"""
+        with self.lock:
+            if label is None:
+                self.activity.pop(cluster, None)
+            else:
+                self.activity[cluster] = label
+            labels = list(self.activity.values())  # L(zh, en) 是 {"zh", "en"}：两种语言各拼一份
+            self.step_label = L(*(" · ".join(x[k] if isinstance(x, dict) else str(x) for x in labels)
+                                  for k in ("zh", "en"))) if labels else ""
             self.version += 1
 
     def _step_done(self):
@@ -469,7 +553,7 @@ class Backend:
             rows = [dict(r) for r in self.waitlog.rows.values()]
 
         def run():
-            ok = self.predictor.train(rows, predictor.Snapshots(self.waitlog_dir))
+            ok = self.predictor.train(rows, predictor.Snapshots(waitlog_obj=self.waitlog))
             if ok:
                 self.annotate_all()
             else:
@@ -517,6 +601,8 @@ class Backend:
             self.batch_total += 1
         self._step(L("备份 waitlog", "Backing up waitlog"))
         try:
+            if self.waitlog.store:  # 备份里放 CSV（和以前一样，看得懂、能导回去）
+                self.waitlog.export_csv()
             waitlog.make_backup(self.waitlog_dir, self.backup_dir,
                                 self.config.get("waitlog_backup_keep", 10))
             with self.lock:
@@ -534,31 +620,52 @@ class Backend:
             self.refresh_left = [c["name"] for c in clusters]
         if task.get("manual") and only is None:
             self.maybe_backup_waitlog()
-        for i, c in enumerate(clusters, 1):
-            self._step(L(f"刷新 {c['name']}（{i}/{len(clusters)}）",
-                         f"Refreshing {c['name']} ({i}/{len(clusters)})"))
-            r = self.poll_cluster(c, task.get("force", True))
-            self.annotate(r)
-            with self.lock:
-                self.store_result(r)
-            if r.get("ok"):
-                self.auto_check_running(c["name"])  # 在跑 job 的状态图标（job_type 插件的设置可以关）
-            with self.lock:
-                if c["name"] in self.refresh_left:
-                    self.refresh_left.remove(c["name"])
-            if r["ok"] and self.waitlog and self.check_waitlog_size():
+        force = task.get("force", True)
+
+        def one(c):
+            name = c["name"]
+            self._activity(name, L(f"刷新 {name}", f"Refreshing {name}"))
+            try:
                 try:
-                    self.waitlog.update(r)
-                    if self.predictor:
-                        self.predictor.set_runs(self.waitlog)  # 预测用的"我的用量"
-                    with self.lock:
-                        self.results.get("_errors", {}).pop("waitlog", None)
-                except Exception as e:  # noqa: BLE001  记录失败不影响刷新
-                    with self.lock:
-                        self.results.setdefault("_errors", {})["waitlog"] = L(
-                            f"写 waitlog 出错: {e}", f"Failed to write waitlog: {e}")
-            self._step_done()
+                    r = self.poll_cluster(c, force)
+                except Exception as e:  # noqa: BLE001  一个集群出错不影响别的集群
+                    r = {"name": name, "ok": False, "error": L(f"刷新出错: {e}", f"Refresh failed: {e}"),
+                         "warnings": [], "jobs": {}, "qos": []}
+                with self.model_lock:
+                    self.annotate(r)
+                with self.lock:
+                    self.store_result(r)
+                if r.get("ok"):
+                    self.auto_check_running(name)  # 在跑 job 的状态图标（job_type 插件的设置可以关）
+                if r["ok"] and self.waitlog and self.check_waitlog_size():
+                    try:
+                        with self.model_lock:
+                            self.waitlog.update(r)
+                            if self.predictor:
+                                self.predictor.set_runs(self.waitlog)  # 预测用的"我的用量"
+                        with self.lock:
+                            self.results.get("_errors", {}).pop("waitlog", None)
+                    except Exception as e:  # noqa: BLE001  记录失败不影响刷新
+                        with self.lock:
+                            self.results.setdefault("_errors", {})["waitlog"] = L(
+                                f"写 waitlog 出错: {e}", f"Failed to write waitlog: {e}")
+            finally:
+                with self.lock:
+                    if name in self.refresh_left:
+                        self.refresh_left.remove(name)
+                self._activity(name)
+                self._step_done()
             self.save_cache()
+
+        # 各集群同时 ssh（每个集群还是一次 ssh）；refresh_parallel: 1 = 一个接一个
+        par = min(len(clusters), max(1, int(self.config.get("refresh_parallel", 8) or 1)))
+        if par <= 1:
+            for c in clusters:
+                one(c)
+        else:
+            with concurrent.futures.ThreadPoolExecutor(par, thread_name_prefix="refresh") as ex:
+                for f in [ex.submit(one, c) for c in clusters]:
+                    f.result()
         if only is not None:  # 只刷新了某几个集群：全局的"上次刷新"和自动刷新计时不动
             return
         with self.lock:
@@ -678,7 +785,8 @@ class Backend:
                                       if j.get("state") in ACTIVE and j.get("workdir") and j.get("live", True)))
         dirs = dirs[:int(reg.option("job_type", "auto_max_dirs", 20))]
         if dirs:
-            self._step(L(f"检查 {cluster} 在跑的 job（{len(dirs)} 个目录）", f"Checking running jobs on {cluster} ({len(dirs)} folders)"))
+            self._activity(cluster, L(f"检查 {cluster} 在跑的 job（{len(dirs)} 个目录）",
+                                      f"Checking running jobs on {cluster} ({len(dirs)} folders)"))
             try:
                 self.inspect_now(cluster, dirs, light=True)
             except Exception as e:  # noqa: BLE001  自动检查出错不影响刷新
@@ -774,6 +882,8 @@ class Backend:
                     "need_input": r.get("need_input", False),
                     "stale_since": r.get("stale_since"), "at": r.get("at"),
                     "load_private": r.get("load_private", False), "qos": r.get("qos", []),
+                    "notes": [as_l(n) for n in r.get("notes") or []], "pie_by": c.get("pie_by"),
+                    "sched_version": r.get("sched_version"),
                     "scheduler": r.get("scheduler", "slurm"), "qos_label": r.get("qos_label", "QoS"),
                     "features": r.get("features", sorted(schedulers.ALL_FEATURES)),
                     "backlog": r.get("backlog"), "overview": r.get("overview"), "sched_stats": r.get("sched_stats"),
@@ -803,6 +913,9 @@ class Backend:
                 "errors": errors,
                 "inspect": inspect,
                 "inspect_pending": pending,
+                # 带报告的插件（网页上"插件报告"那一块，按需拉 /api/report/<name>）
+                "reports": [{"name": p.name, "title": p.report.get("title") or p.display, "title_zh": p.report.get("title_zh")}
+                            for p in self.plugin_reg.reports()],
                 "alerts": self.alerts(jobs),
                 "model": self.model_status(),
                 "settings": {"dir_size_warn_gb": float(self.plugin_reg.option("dir_size", "warn_gb", self.config.get("dir_size_warn_gb", 30))),
@@ -837,6 +950,22 @@ class Backend:
                                        if f.get("for_id", "") in ("", me)],
                              "shared": [x for x in by_dir[dk] if x != j["id"]]}
         return view, pending
+
+    def plugin_report(self, name, days=None):
+        """带报告的 jobs 插件（比如 carbon）：给它过去的 job（waitlog 的 jobs.csv，最全）和现在缓存里的 job
+        （最近结束的有 cpu_eff / max_rss），按需算。插件没开 / 没有报告返回 None"""
+        p = self.plugin_reg.get(name)
+        if not p or not p.report or not self.plugin_reg.is_enabled(name):
+            return None
+        rows = []
+        if self.waitlog:
+            with self.waitlog.lock:
+                rows = [dict(r) for r in self.waitlog.rows.values()]
+        with self.lock:
+            jobs = [dict(j) for r in self.last_good.values() if isinstance(r, dict) for j in (r.get("jobs") or {}).values()]
+        ctx = {"history": rows, "jobs": jobs, "days": days, "config": self.config, "options": p.options(self.config),
+               "clusters": self.clusters(), "now": datetime.now()}
+        return p.call("report", ctx)
 
     def stuck_kind(self, sched, j):
         """排队中、但排原因说明不会自己开始的：'held' = 被挂起，自己 release 就能跑；
@@ -1066,6 +1195,8 @@ class Backend:
             sched = schedulers.make(c, cfg)
         except ValueError as e:
             return {"name": name, "ok": False, "error": str(e), "warnings": [], "jobs": {}, "qos": []}
+        sched.features -= set(self.auto_off.get(name, {}))
+        sched.version = self.sched_version.get(name)
         timeout = cfg.get("ssh_timeout_seconds", 15)
         with_load = sched.has("cluster_load")
         refresh_s = cfg.get("qos_info_refresh_minutes", 30) * 60
@@ -1088,18 +1219,27 @@ class Backend:
             msg = L(f"需要交互输入（2FA/密码）：{e}。请先在终端里手动 ssh {c['ssh_host']} 登录一次",
                     f"Interactive input required (2FA/password): {e}. "
                     f"Log in once with `ssh {c['ssh_host']}` in a terminal")
-            self.auth_blocked[name] = {
-                "until": now + cfg.get("auth_retry_minutes", 10) * 60, "error": msg}
+            with self.lock:
+                self.auth_blocked[name] = {
+                    "until": now + cfg.get("auth_retry_minutes", 10) * 60, "error": msg}
             self.record_ssh(name, "need_input", "refresh", str(e))
             return {"name": name, "ok": False, "need_input": True, "error": msg,
                     "warnings": [], "jobs": {}, "qos": []}
-        self.auth_blocked.pop(name, None)
+        with self.lock:
+            self.auth_blocked.pop(name, None)
         if not ok:
             self.record_ssh(name, "timeout" if err == "ssh timeout" else "conn", "refresh", err)
             return {"name": name, "ok": False, "error": err or "ssh failed", "warnings": [],
                     "jobs": {}, "qos": []}
 
         sections, failed = split_sections(out)
+        version = sched.parse_version(sections)
+        if version:
+            self.sched_version[name] = version  # 下次刷新按版本挑命令写法
+        off = sched.unavailable(err, failed)
+        if off:
+            self.auto_off.setdefault(name, {}).update(off)
+            sched.features -= set(off)
         warnings = []
         required = sched.required_sections()
         if "END" not in sections or required <= failed:
@@ -1109,6 +1249,11 @@ class Backend:
                     "warnings": [], "jobs": {}, "qos": []}
         self.record_ssh(name, "ok", "refresh")
         quiet = sched.optional_sections()
+        if self.auto_off.get(name):
+            # 做不到的功能：一条说明代替"xxx 命令失败"
+            quiet = quiet | {s for f in self.auto_off[name] for s in FEATURE_SECTIONS.get(f, ())}
+        # 卡片上的灰色说明（长期如此，不是故障，不进上方的错误框）
+        notes = [L(zh, en) for zh, en in dict.fromkeys((self.auto_off.get(name) or {}).values())]
         for sec in sorted(failed):
             # 积压分析 / 分区信息失败会在各自的面板里说明，这里不重复报
             if not sec.startswith("BL_") and sec not in quiet:
@@ -1120,7 +1265,8 @@ class Backend:
 
         if with_qos_info:
             cached = {**sched.parse_qos_info(sections), "fetched_at": time.time()}
-            self.qos_info[name] = cached
+            with self.lock:
+                self.qos_info[name] = cached
         if not sched.has("qos_info"):
             cached = {"assoc": [], "limits": {}}
         load = sched.parse_load(sections) if with_load else {}
@@ -1142,7 +1288,8 @@ class Backend:
                                                        f"Backlog analysis failed: {e}")}, None
             result["fetched_at"] = datetime.now(timezone.utc).isoformat()
             bl_cached = {"result": result, "model": model, "fetched_at": now}
-            self.backlog[name] = bl_cached
+            with self.lock:
+                self.backlog[name] = bl_cached
         if bl_cached:
             for j in jobs.values():
                 if j["state"] in PENDING and j.get("live"):
@@ -1158,6 +1305,12 @@ class Backend:
             for jid, p in fairshare.pop("jobs").items():
                 if jid in jobs:
                     jobs[jid]["prio"] = p
+            if bl_cached and bl_cached.get("model"):
+                try:
+                    sched.add_worst_case(fairshare, bl_cached["model"])
+                except Exception as e:  # noqa: BLE001  最坏估计算不出来不影响别的
+                    warnings.append(L(f"最坏估计出错: {e}", f"Worst-case estimate failed: {e}"))
+            fairshare.pop("order", None)
 
         stuck = {jid: self.stuck_kind(sched, j) for jid, j in jobs.items()}
         qos_table = self.build_qos_table(c, jobs, cached, load, with_load, stuck)
@@ -1166,7 +1319,9 @@ class Backend:
             sched_stats = sched.parse_sched_stats(sections)
         except Exception:  # noqa: BLE001  拿不到不影响别的
             sched_stats = None
-        return {"name": name, "ok": True, "error": None, "warnings": warnings, "sched_stats": sched_stats,
+        return {"name": name, "ok": True, "error": None, "warnings": warnings, "notes": notes, "sched_stats": sched_stats,
+                "sched_version": ".".join([str(version[0])] + [f"{x:02d}" for x in version[1:2]] + [str(x) for x in version[2:]])
+                if version else None,  # Slurm 的写法：19.05.5
                 "history_ok": sched.has("history") and sched.HISTORY_SECTION not in failed,
                 "load_private": load_private, "scheduler": sched.kind,
                 "features": sorted(sched.features), "qos_label": sched.qos_label,
@@ -1387,9 +1542,80 @@ def service_worker():
     return app.response_class(js, mimetype="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
+# 网页上 job 的状态图标只要这几样；目录的完整内容（ls、文件结尾、插件输出）展开时再用 /api/inspect_detail 拿
+INSPECT_SLIM = ("health", "at", "auto_at", "error", "exists", "light")
+
+
 @app.route("/api/jobs")
 def api_jobs():
-    return jsonify(backend.get_state())
+    state = backend.get_state()
+    state["inspect"] = {k: {f: v[f] for f in INSPECT_SLIM if f in v} for k, v in (state.get("inspect") or {}).items()}
+    return jsonify(state)
+
+
+@app.route("/api/inspect_detail", methods=["POST"])
+def api_inspect_detail():
+    """展开的 job 的目录详情。body: {"keys": ["cluster:jobid", ...]}"""
+    keys = (request.get_json(silent=True) or {}).get("keys") or []
+    ins = backend.get_state().get("inspect") or {}
+    return jsonify({k: ins[k] for k in keys[:200] if k in ins})
+
+
+# 历史 / 趋势要扫一遍 waitlog（趋势要零点几秒）：waitlog 没变、5 分钟内的同样请求直接用上次的结果
+_calc_cache, _calc_lock = {}, threading.Lock()
+
+
+def cached_calc(key, fn):
+    key = (key, backend.waitlog.version if backend.waitlog else 0, int(time.time() // 300))
+    with _calc_lock:
+        if key in _calc_cache:
+            return _calc_cache[key]
+    val = fn()
+    with _calc_lock:
+        if len(_calc_cache) > 32:
+            _calc_cache.clear()
+        _calc_cache[key] = val
+    return val
+
+
+@app.route("/api/report/<name>")
+def api_report(name):
+    """插件报告（MANIFEST 里有 "report" 的 jobs 插件）：?days=30（不写 = 全部）"""
+    try:
+        days = float(request.args.get("days") or 0) or None
+    except ValueError:
+        days = None
+    p = backend.plugin_reg.get(name)
+    opts = json.dumps(p.options(backend.config), sort_keys=True, default=str) if p else ""
+    rep = cached_calc(("report", name, days, opts), lambda: backend.plugin_report(name, days))
+    if rep is None:
+        return jsonify({"ok": False, "error": L("插件没开，或者没有报告", "Plugin is off or has no report")})
+    return jsonify({"ok": True, **rep})
+
+
+COMPRESS_TYPES = {"application/json", "text/html", "text/javascript", "text/css", "text/plain",
+                  "application/manifest+json"}
+
+
+@app.after_request
+def compress_and_etag(resp):
+    """网页端口的文字回复：带 ETag（内容没变浏览器拿 304，不重新下载），浏览器支持就 gzip（JSON 小十几倍，
+    手机上打开快很多）。只用标准库"""
+    if resp.direct_passthrough or resp.status_code != 200 or resp.mimetype not in COMPRESS_TYPES \
+            or "Content-Encoding" in resp.headers:
+        return resp
+    data = resp.get_data()
+    if request.method == "GET":
+        resp.set_etag(hashlib.md5(data).hexdigest())
+        resp.headers.setdefault("Cache-Control", "no-cache")  # 可以存，但每次都要问一下服务器（ETag 对上就 304）
+        resp.make_conditional(request)
+        if resp.status_code == 304:
+            return resp
+    if len(data) > 1024 and "gzip" in request.headers.get("Accept-Encoding", ""):
+        resp.set_data(gzip.compress(data, 5))
+        resp.headers["Content-Encoding"] = "gzip"
+        resp.headers["Vary"] = "Accept-Encoding"
+    return resp
 
 
 @app.route("/api/status")
@@ -1568,9 +1794,9 @@ def api_history():
         days = float(request.args.get("days") or 0) or None
     except ValueError:
         days = None
-    h = backend.waitlog.history(days=days, cluster=request.args.get("cluster", ""),
-                                qos=request.args.get("qos", ""),
-                                search=request.args.get("q", "").strip())
+    args = (days, request.args.get("cluster", ""), request.args.get("qos", ""), request.args.get("q", "").strip())
+    h = dict(cached_calc(("history",) + args, lambda: backend.waitlog.history(
+        days=args[0], cluster=args[1], qos=args[2], search=args[3])))
     backups = waitlog.list_backups(backend.backup_dir)
     h.update({"ok": True, "last_backup": backups[-1][0].isoformat() if backups else None,
               "n_backups": len(backups),
@@ -1587,7 +1813,7 @@ def api_trends():
         days = min(max(float(request.args.get("days") or 21), 1), 365)
     except ValueError:
         days = 21
-    return jsonify({"ok": True, **backend.waitlog.trends(days)})
+    return jsonify({"ok": True, **cached_calc(("trends", days), lambda: backend.waitlog.trends(days))})
 
 
 @app.route("/api/model")

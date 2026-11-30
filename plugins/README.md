@@ -29,10 +29,16 @@ cluster account, in the job's folder, so only install plugins you trust.
 | `lammps_status` | folder, auto | progress (thermo step vs `run` lengths), temperature / energy sparklines, ERROR catalogue, dangerous builds, stale log |
 | `code_status` | folder, auto | CP2K, QE, Gaussian, ORCA, CASTEP, FHI-aims, ABINIT, Q-Chem, GROMACS, NWChem, SIESTA: normal termination, errors, SCF not converged |
 | `fem_status` | folder, auto | Abaqus, CalculiX, ANSYS MAPDL, LS-DYNA, Code_Aster, COMSOL, Elmer, OpenFOAM: adds its own detection rules, then termination / errors / non-convergence |
+| `md_status` | folder, auto | AMBER (pmemd / sander), NAMD, DL_POLY, CHARMM |
+| `chem_status` | folder, auto | Psi4, Molpro, Turbomole (incl. jobex `converged` / `not.converged`), OpenMolcas, GAMESS(US), xtb / CREST |
+| `solid_status` | folder, auto | CRYSTAL, DFTB+, Wannier90, LOBSTER (incl. charge spilling >= 5%), GULP, GPAW |
+| `cfd_status` | folder, auto | ANSYS Fluent, ANSYS CFX, SU2, FDS, Code_Saturne, Nek5000, MOOSE |
+| `climate_status` | folder, auto | WRF, MITgcm, CESM (last line of `CaseStatus`), MPAS, NEMO |
 | `dir_size` | jobs | big folders / too many files (thresholds editable) |
 | `same_dir` | jobs | several active jobs writing in the same folder |
 | `near_timeout` | jobs | running jobs close to their time limit with no follow-up job |
 | `slurm_release` | jobs | the `scontrol release` command for held jobs |
+| `carbon` | jobs, report | energy and CO2e of past jobs (Green Algorithms method), per cluster / month / biggest jobs |
 
 ## Status icons
 
@@ -99,7 +105,17 @@ Missing cluster-side requirements are reported with the install hint instead of 
 - `alerts(ctx)` returns alert dicts for the page (see `dir_size` / `near_timeout` for the format);
 - `patch_alerts(alerts, ctx)` edits the alerts made by others (see `slurm_release`);
 - `analyze_jobs(ctx)` returns findings per cluster.
+- `report(ctx)` (with `"report": {"title": ..., "title_zh": ...}` in `MANIFEST`) returns a report computed on demand,
+  shown under **Plugin reports** on the page and as 8786 `GET /report?plugin=<name>`:
+  `{"period": ..., "cards": [{"label", "value", "tip"}], "tables": [{"title", "columns", "rows"}], "notes": [...]}`;
+  any text can be `L(zh, en)` from `pluginapi`. Its `ctx` has `history` (rows of `waitlog/jobs.csv`), `jobs` (cached jobs,
+  recently ended ones with `cpu_eff` / `max_rss_mb` / `mem_req_mb`), `days`, `now`, `options`, `config`, `clusters`.
+  See `carbon`.
+
 `ctx` has `jobs`, `inspect` (folders read so far), `options`, `config`, `scheduler_for(cluster)`, `dir_key`.
 
-Look at the built-in plugins for complete examples: `code_status` and `fem_status` are one table of signatures each,
-the easiest to copy for another code.
+Look at the built-in plugins for complete examples. For another code the easiest is a signature table with
+`pluginapi.sig_remote` / `sig_analyze` (see `md_status`): per type the output files to tail, a done regex, error and warning
+regexes with a message and a suggested fix, and optional marker files (`done_files` / `error_files` / `warn_files`).
+The regexes run in GNU `grep -E` on the cluster and in Python: use `\s`, `\w`, `[0-9]`, not `\d`. The strings in the
+built-in tables were checked against each code's source, public output files or manual (sources in each docstring).

@@ -36,6 +36,7 @@ scikit-learn 是可选依赖：没装的话页面上的预测功能显示"需要
 """
 
 import bisect
+import contextlib
 import csv
 import math
 import os
@@ -48,6 +49,17 @@ import backlog
 import waitlog
 from i18n import L
 from schedulers.base import ACTIVE, PENDING, waiting_on_dependency
+
+try:  # scikit-learn 自己依赖 threadpoolctl
+    from threadpoolctl import threadpool_limits as _threadpool_limits
+except ImportError:
+    _threadpool_limits = None
+
+
+def few_threads(n):
+    """限制 OpenMP 线程数。sklearn 默认每次预测都开满所有核的线程：机器忙的时候（比如本机也在跑 job），
+    几十个 job 的小预测反而慢几十倍（实测 10 s -> 0.3 s）"""
+    return _threadpool_limits(limits=n, user_api="openmp") if _threadpool_limits else contextlib.nullcontext()
 
 QUANTILES = (0.2, 0.5, 0.8)
 FLOOR_H = 1 / 60  # log 变换的下限：1 分钟
@@ -139,16 +151,20 @@ class Snapshots:
     """qos_snapshots.csv / partition_snapshots.csv：按时间找离某一刻最近的集群状态。
     给"没看到它排队"或者"第一次看到它时还在等 dependency"的 job 补上 eligible 那一刻的状态"""
 
-    def __init__(self, directory=None):
+    def __init__(self, directory=None, waitlog_obj=None):
+        """directory = 放 CSV 的目录；或者 waitlog_obj = WaitLog（SQLite 或 CSV 都行）"""
         self.qos, self.part = {}, {}  # key -> ([时间戳], [行])
-        if not directory:
+        if not directory and not waitlog_obj:
             return
-        for name, key, store in (("qos_snapshots.csv", ("cluster", "qos"), self.qos),
-                                 ("partition_snapshots.csv", ("cluster", "partition", "gpu_type"), self.part)):
-            try:
-                rows = load_rows(os.path.join(directory, name))
-            except OSError:
-                continue
+        for kind, name, key, store in (("qos", "qos_snapshots.csv", ("cluster", "qos"), self.qos),
+                                       ("part", "partition_snapshots.csv", ("cluster", "partition", "gpu_type"), self.part)):
+            if waitlog_obj is not None:
+                rows = waitlog_obj.snapshot_rows(kind)
+            else:
+                try:
+                    rows = load_rows(os.path.join(directory, name))
+                except OSError:
+                    continue
             for r in rows:
                 try:  # observed_at 是本机时间；早期的分区快照只有 backlog_at（UTC）
                     t = (parse_ts(r["observed_at"]) if r.get("observed_at")
@@ -341,7 +357,8 @@ class QuantileModel:
         """-> 每行 (q20, q50, q80) 小时，保证单调"""
         import numpy as np
         X = self.enc.matrix(samples)
-        P = np.column_stack([from_y(self.models[q].predict(X)) for q in QUANTILES])
+        with few_threads(4):
+            P = np.column_stack([from_y(self.models[q].predict(X)) for q in QUANTILES])
         return np.sort(P, axis=1)
 
 
@@ -738,7 +755,8 @@ class Predictor:
     def train(self, rows, snaps):
         """同步训练（调用方先 claim()，再放到线程里跑）。成功返回 True"""
         try:
-            bundle = train(rows, snaps, self.half_life_days)
+            with few_threads(8):  # 实测 8 线程和开满 72 线程一样快，还不抢本机上在跑的 job
+                bundle = train(rows, snaps, self.half_life_days)
             history = (self.bundle or {}).get("meta", {}).get("history", [])
             save(bundle, self.path, history)
             self.bundle, self.error = bundle, None
@@ -958,5 +976,9 @@ if __name__ == "__main__":  # python predictor.py：用 waitlog/ 训练并打印
     import json
     import sys
     d = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "waitlog")
-    b = train(load_rows(os.path.join(d, "jobs.csv")), Snapshots(d))
+    if os.path.exists(os.path.join(d, waitlog.DB_NAME)):  # 默认存在 SQLite 里
+        wl = waitlog.WaitLog(d)
+        b = train(list(wl.rows.values()), Snapshots(waitlog_obj=wl))
+    else:
+        b = train(load_rows(os.path.join(d, "jobs.csv")), Snapshots(d))
     print(json.dumps(b["meta"], indent=1, ensure_ascii=False, default=str))

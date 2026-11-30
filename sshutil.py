@@ -81,8 +81,15 @@ def mode():
     return _windows_mode() if WINDOWS else "askpass"
 
 
+LOCAL = "local"  # ssh_host: local = 调度器就在跑 dashboard 的这台机器上，命令直接用 bash 跑，不走 ssh
+
+
 def run(host, remote_cmd, timeout, connect_timeout=10):
     """ssh host remote_cmd，返回 CompletedProcess；超时抛 TimeoutExpired，没有 ssh 抛 OSError"""
+    if host == LOCAL and not WINDOWS:
+        return subprocess.run(["bash", "-c", remote_cmd], cwd=os.path.expanduser("~"), timeout=timeout,
+                              start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     if mode() == "batch":
         auth = ["-o", "BatchMode=yes"]
         env = None

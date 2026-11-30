@@ -18,7 +18,7 @@ a site-wide monitoring system.
                  ┌──────────── one ssh per cluster per refresh ────────────┐
  clusters  ◀─────┤  commands batched, output split by @@SECTION markers    │
  (Slurm / SGE)   └─────────────────────────────▲───────────────────────────┘
-                                               │  background task queue (one job at a time)
+                                               │  task queue (one task at a time; a refresh polls clusters in parallel)
                          schedulers/ (parse) ──┤
                          backlog / predictor   │
                          plugins (folder/jobs) │
@@ -40,6 +40,7 @@ a site-wide monitoring system.
 | Job folders | `jobfiles.py` (reads a job's work folder over ssh) |
 | Plugins | `pluginhost.py` (discovery, lazy loading, running), `pluginapi.py` (helpers for plugin authors), `plugins/` |
 | Config | `configedit.py` (comment-preserving edits of `config.yaml`), `install.py` (interactive installer) |
+| Storage | `storage.py` (SQLite via the standard library: waitlog + page cache; `storage: files` falls back to CSV / JSON) |
 | ssh | `sshutil.py`, `ssh_askpass_abort.*` (kills ssh as soon as it asks for input) |
 | Text | `i18n.py` (`L(zh, en)`) |
 
@@ -69,7 +70,7 @@ the cached data with its age.
    are plugins too. Plugins follow rules 1–3: read-only, no installs, missing cluster-side tools are reported with a
    hint.
 8. **Few dependencies.** The server needs Flask and PyYAML (scikit-learn optional). `install.py`, `configedit.py`,
-   `sshutil.py`, `hpcjobs.py` and `pluginapi.py` use the standard library only and must stay that way, so they run
+   `sshutil.py`, `hpcjobs.py`, `pluginapi.py` and `storage.py` use the standard library only and must stay that way, so they run
    on a bare cluster login node or a fresh laptop.
 9. **Only the user's own jobs.** Cluster-wide numbers (load, backlog, idle nodes) are aggregates for context;
    other users' jobs are never listed.

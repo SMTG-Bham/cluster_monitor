@@ -98,6 +98,8 @@ class Plugin:
         self.exports = bool(m.get("exports"))
         self.auto = bool(m.get("auto"))
         self.detect = list(m.get("detect") or [])
+        # "report": {"title": ...}：jobs 插件可以给一份报告（report(ctx)，按需算，比如过去 job 的碳足迹）
+        self.report = dict(m["report"]) if isinstance(m.get("report"), dict) else None
         req = m.get("requires") or {}
         self.req_local = [str(x) for x in req.get("local") or []]
         self.req_remote_py = [str(x) for x in (req.get("remote") or {}).get("python") or []]
@@ -172,7 +174,7 @@ class Plugin:
         return {"name": self.name, "displayName": self.display, "version": self.version, "description": self.description,
                 "author": self.author, "category": self.category, "kind": self.kind, "tags": self.tags,
                 "depends": self.depends, "appliesTo": self.applies, "applies": self.applies, "markers": self.markers, "auto": self.auto,
-                "exports": self.exports, "detect_rules": len(self.detect),
+                "exports": self.exports, "detect_rules": len(self.detect), "report": self.report,
                 "source": self.source, "settings": self.settings, "install_hint": self.install_hint,
                 "requires": {"local": self.req_local, "remote_python": self.req_remote_py, "remote_commands": self.req_remote_cmd},
                 "missing_local": self.missing_local, "remote_missing": self.remote_missing,
@@ -271,6 +273,10 @@ class Registry:
         opts = p.options(self.config) if p else ((self.config.get("plugin_options") or {}).get(name) or {})
         v = opts.get(key)
         return default if v is None else v
+
+    def reports(self):
+        """生效的、带报告的插件（MANIFEST 里有 "report"）"""
+        return [p for p in self.enabled("jobs") if p.report]
 
     def detect_rules(self):
         """所有生效插件补充的 job_type 判定规则"""
