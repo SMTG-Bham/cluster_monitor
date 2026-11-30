@@ -16,3 +16,7 @@ dashboard.log
 # pip install . 生成的
 *.egg-info/
 build/
+
+# 给 Claude 的项目说明和交接笔记（含本机路径，不进仓库）
+CLAUDE.md
+HANDOFF.md

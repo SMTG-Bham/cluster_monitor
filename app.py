@@ -40,6 +40,7 @@ from flask import Flask, abort, jsonify, render_template, request
 
 import configedit
 import jobfiles
+import pluginhost
 import predictor
 import schedulers
 import sshutil
@@ -229,6 +230,10 @@ class Backend:
         # 需要 2FA 的集群：先停一阵子不自动重试（"立即刷新"会强制重试）
         self.auth_blocked = {}  # cluster name -> {"until": t, "error": str}
         self.ssh_log = {}  # cluster name -> [[时间戳, 成功?, 类型, 用途, 错误], ...]（最近 7 天，存进缓存）
+        # 插件（pluginhost.py）：启动时加载一次，改了插件要重启
+        self.plugin_reg = pluginhost.Registry(config)
+        for src, err in self.plugin_reg.errors:
+            print(f"plugin {src}: {err}")
         # 每次刷新把请求资源 / 当时的集群状态 / 等待时间记到 waitlog/*.csv（以后建模用）
         self.waitlog = None
         self.waitlog_dir = os.path.join(APP_DIR, config.get("waitlog_dir", "waitlog"))
@@ -536,6 +541,9 @@ class Backend:
             self.annotate(r)
             with self.lock:
                 self.store_result(r)
+            if r.get("ok"):
+                self.auto_check_running(c["name"])  # 在跑 job 的状态图标（job_type 插件的设置可以关）
+            with self.lock:
                 if c["name"] in self.refresh_left:
                     self.refresh_left.remove(c["name"])
             if r["ok"] and self.waitlog and self.check_waitlog_size():
@@ -579,57 +587,102 @@ class Backend:
     def run_inspect(self, task):
         cluster, dirs = task["cluster"], task["dirs"]
         self._step(task["label"])
-        c = self.cluster_by_name(cluster)
         dks = [dir_key(cluster, d) for d in dirs]
-        cfg = self.config
         try:
-            with self.lock:
-                # 每个目录里有哪些 job（给 {id} 模式用，各找各的 slurm 输出），新的在前
-                ids_in = {d: [] for d in dirs}
-                for jid, j in self._jobs_of(cluster).items():
-                    if j.get("workdir") in ids_in:
-                        ids_in[j["workdir"]].append(jid)
-            plan = [(d, sorted({base_jid(x) for x in ids_in[d]}, key=lambda x: -int(x)
-                               if x.isdigit() else 0)[:MAX_IDS_PER_DIR]) for d in dirs]
-            results = {}
-            blocked = self.auth_blocked.get(cluster)
-            if not c:
-                err = L("集群已经不在 config 里了", "Cluster is no longer in config")
-            elif blocked and time.time() < blocked["until"]:
-                err = L("集群需要 2FA，先在终端登录一次再试",
-                        "Cluster needs 2FA: log in once in a terminal, then retry")
-            else:
-                du_timeout = cfg.get("dir_size_timeout_seconds", 20)
-                # 单个集群可以有自己的 inspect_files（比如 SGE 的输出文件叫 name.o12345）
-                cmd = jobfiles.build_cmd(
-                    plan, c.get("inspect_files") or cfg.get("inspect_files", jobfiles.DEFAULT_PATTERNS),
-                    cfg.get("inspect_tail_lines", 30), du_timeout=du_timeout,
-                    loop_file=cfg.get("loop_file", "OUTCAR"))
-                timeout = cfg.get("ssh_timeout_seconds", 15) * 2 + du_timeout * len(dirs)
-                try:
-                    ok, out, err = run_ssh(c["ssh_host"], cmd, timeout)
-                    self.record_ssh(c["name"], "ok" if ok else "timeout" if err == "ssh timeout" else "conn", "inspect", err)
-                except NeedInput as e:
-                    ok, out, err = False, "", L(f"需要交互输入（2FA/密码）：{e}",
-                                                f"Interactive input required (2FA/password): {e}")
-                    self.record_ssh(c["name"], "need_input", "inspect", str(e))
-                if ok:
-                    parsed = jobfiles.parse_output(out)
-                    for n, (d, _) in enumerate(plan):
-                        results[d] = parsed.get(n) or {"error": L("没拿到输出", "No output")}
-                        if results[d].get("loop"):
-                            results[d]["loop"]["warn"] = jobfiles.loop_warning(results[d]["loop"], cfg)
-                    err = None
-                else:
-                    err = err or L("ssh 失败", "ssh failed")
-            with self.lock:
-                for d in dirs:
-                    res = results.get(d) or {"error": err}
-                    self.inspect_dirs[dir_key(cluster, d)] = {**res, "dir": d, "at": now_iso()}
+            self.inspect_now(cluster, dirs)
         finally:
             with self.lock:
                 self.inspect_pending.difference_update(dks)
             self._step_done()
+
+    def inspect_now(self, cluster, dirs, light=False):
+        """读一批工作目录（一次 ssh）。light = 刷新后自动检查在跑的 job：不算 du、不读文件结尾和 LOOP，
+        只跑标了 auto 的便宜插件，结果并进已有的记录（不覆盖展开时读到的文件内容）"""
+        c = self.cluster_by_name(cluster)
+        cfg = self.config
+        with self.lock:
+            # 每个目录里有哪些 job（给 {id} 模式用，各找各的 slurm 输出），新的在前
+            ids_in = {d: [] for d in dirs}
+            for jid, j in self._jobs_of(cluster).items():
+                if j.get("workdir") in ids_in:
+                    ids_in[j["workdir"]].append(jid)
+        plan = [(d, sorted({base_jid(x) for x in ids_in[d]}, key=lambda x: -int(x)
+                           if x.isdigit() else 0)[:MAX_IDS_PER_DIR]) for d in dirs]
+        results = {}
+        blocked = self.auth_blocked.get(cluster)
+        if not c:
+            err = L("集群已经不在 config 里了", "Cluster is no longer in config")
+        elif blocked and time.time() < blocked["until"]:
+            err = L("集群需要 2FA，先在终端登录一次再试",
+                    "Cluster needs 2FA: log in once in a terminal, then retry")
+        else:
+            du_timeout = 0 if light else cfg.get("dir_size_timeout_seconds", 20)
+            blocks = pluginhost.shell_blocks(self.plugin_reg, cfg, c, auto_only=light)
+            # 单个集群可以有自己的 inspect_files（比如 SGE 的输出文件叫 name.o12345）
+            cmd = jobfiles.build_cmd(
+                plan, [] if light else (c.get("inspect_files") or cfg.get("inspect_files", jobfiles.DEFAULT_PATTERNS)),
+                cfg.get("inspect_tail_lines", 30), du_timeout=du_timeout,
+                loop_file=None if light else cfg.get("loop_file", "OUTCAR"), plugin_blocks=blocks)
+            ptime = sum(int(p.timeout or cfg.get("plugin_timeout_seconds", 20)) for p in self.plugin_reg.enabled("folder")
+                        if p.auto or not light)
+            timeout = cfg.get("ssh_timeout_seconds", 15) * 2 + (du_timeout + ptime) * len(dirs)
+            purpose = "auto-check" if light else "inspect"
+            try:
+                ok, out, err = run_ssh(c["ssh_host"], cmd, timeout)
+                self.record_ssh(c["name"], "ok" if ok else "timeout" if err == "ssh timeout" else "conn", purpose, err)
+            except NeedInput as e:
+                ok, out, err = False, "", L(f"需要交互输入（2FA/密码）：{e}",
+                                            f"Interactive input required (2FA/password): {e}")
+                self.record_ssh(c["name"], "need_input", purpose, str(e))
+            if ok:
+                parsed = jobfiles.parse_output(out)
+                for n, (d, _) in enumerate(plan):
+                    results[d] = parsed.get(n) or {"error": L("没拿到输出", "No output")}
+                    if results[d].get("loop"):
+                        results[d]["loop"]["warn"] = jobfiles.loop_warning(results[d]["loop"], cfg)
+                    raw = results[d].pop("plugins", None) if isinstance(results[d], dict) else None
+                    if raw:  # 插件在本机分析：给它目录里的文件和这个目录里的 job
+                        with self.lock:
+                            here = [dict(j) for j in self._jobs_of(cluster).values() if j.get("workdir") == d]
+                        results[d]["plugins"] = pluginhost.run_analyze(self.plugin_reg, raw, {
+                            "config": cfg, "cluster_cfg": c, "cluster": cluster, "dir": d, "jobs": here,
+                            "running": any(j.get("state") in ACTIVE for j in here),
+                            "files": [e["name"] for e in results[d].get("ls", [])], "ls": results[d].get("ls", []),
+                            "count": results[d].get("count"), "size_kb": results[d].get("size_kb")})
+                        results[d]["health"] = pluginhost.health(results[d]["plugins"])
+                err = None
+            else:
+                err = err or L("ssh 失败", "ssh failed")
+        with self.lock:
+            for d in dirs:
+                dk = dir_key(cluster, d)
+                res = results.get(d) or {"error": err}
+                old = self.inspect_dirs.get(dk)
+                if light and old and not old.get("error") and not res.get("error"):
+                    # 自动检查只更新插件结果 / 状态 / 文件数，展开时读到的文件内容、大小留着
+                    old.update({k: res[k] for k in ("plugins", "health", "count", "exists") if k in res}, auto_at=now_iso())
+                elif light and res.get("error"):
+                    continue  # 自动检查失败不覆盖已有的
+                else:
+                    self.inspect_dirs[dk] = {**res, "dir": d, "at": now_iso(), **({"light": True} if light else {})}
+            self.version += 1
+
+    def auto_check_running(self, cluster):
+        """刷新完以后：在跑 job 的目录跑一遍便宜的插件（job_type 判类型 + 各程序的 auto 检查），给作业状态前的图标用。
+        job_type 插件关了、或者它的 auto_check_running 关了就不做"""
+        reg = self.plugin_reg
+        if not reg.is_enabled("job_type") or not reg.option("job_type", "auto_check_running", True):
+            return
+        with self.lock:
+            dirs = list(dict.fromkeys(j["workdir"] for j in self._jobs_of(cluster).values()
+                                      if j.get("state") in ACTIVE and j.get("workdir") and j.get("live", True)))
+        dirs = dirs[:int(reg.option("job_type", "auto_max_dirs", 20))]
+        if dirs:
+            self._step(L(f"检查 {cluster} 在跑的 job（{len(dirs)} 个目录）", f"Checking running jobs on {cluster} ({len(dirs)} folders)"))
+            try:
+                self.inspect_now(cluster, dirs, light=True)
+            except Exception as e:  # noqa: BLE001  自动检查出错不影响刷新
+                print(f"auto check {cluster}: {type(e).__name__}: {e}")
 
     def next_auto_refresh(self):
         """下次自动刷新的时间戳：上次刷新（手动的也算）+ 间隔；关掉了返回 None"""
@@ -712,7 +765,9 @@ class Backend:
                 errors.extend(prefixed(f"{name}: ", w) for w in r.get("warnings", []))
                 stale = bool(r.get("stale_since"))
                 for j in r.get("jobs", {}).values():
-                    jobs.append({**j, "stale": stale})
+                    ins = self.inspect_dirs.get(dir_key(name, j["workdir"])) if j.get("workdir") else None
+                    h = (ins or {}).get("health")  # 插件对这个目录的结论（作业状态前的图标、8786 的 health 列）
+                    jobs.append({**j, "stale": stale, **({"health": {**h, "at": ins.get("auto_at") or ins.get("at")}} if h else {})})
                 clusters.append({
                     "name": name, "ok": r["ok"],
                     "error": as_l(r["error"]) if r.get("error") else None,
@@ -750,10 +805,10 @@ class Backend:
                 "inspect_pending": pending,
                 "alerts": self.alerts(jobs),
                 "model": self.model_status(),
-                "settings": {"dir_size_warn_gb": self.config.get("dir_size_warn_gb", 30),
+                "settings": {"dir_size_warn_gb": float(self.plugin_reg.option("dir_size", "warn_gb", self.config.get("dir_size_warn_gb", 30))),
                              "drain_warn_days": self.config.get("drain_warn_days", 3),
                              "drain_bad_days": self.config.get("drain_bad_days", 10),
-                             "dir_files_warn": self.config.get("dir_files_warn", 50)},
+                             "dir_files_warn": int(self.plugin_reg.option("dir_size", "max_files", self.config.get("dir_files_warn", 50)))},
             }), parse_constant=lambda _: None)
 
     def inspect_view(self, jobs):
@@ -949,62 +1004,50 @@ class Backend:
             sched = self.scheduler_for(cluster)  # 自己能放出来的（BadConstraints、被自己 hold 的）给一条命令
             out.append({"type": "never_run", "cluster": cluster, "reason": reason, "jobs": ids,
                         "held": bool(sched) and sched.releasable(reason),
-                        "release": sched.release_command(reason, ids) if sched else None,
+                        "release": None,  # release 命令由 slurm_release 插件（patch_alerts）填
                         "stale": any(j.get("stale") for j in js)})
-        # 0.5) 快到时限、后面又没有续交的 job（链会断在这里）
-        frac = self.config.get("near_timeout_fraction", 0.9)
-        by_cluster = {}
-        for j in jobs:
-            by_cluster.setdefault(j["cluster"], []).append(j)
-        for cluster, js in sorted(by_cluster.items()):
-            followed = {d.get("id") for j in js if j["state"] in PENDING for d in j.get("deps") or []}
-            near = []
-            for j in js:
-                if j["state"] not in ACTIVE or not j.get("live", True):
-                    continue
-                used, lim = duration_s(j.get("time_used")), duration_s(j.get("time_limit"))
-                if used and lim and used >= frac * lim and j["id"] not in followed and base_jid(j["id"]) not in followed:
-                    near.append({"id": j["id"], "left_min": round((lim - used) / 60), "dir": j.get("workdir") or ""})
-            if near:
-                out.append({"type": "near_timeout", "cluster": cluster, "jobs": [x["id"] for x in near], "detail": near,
-                            "stale": any(j.get("stale") for j in js)})
-        # 1) 好几个 job 同时在同一个目录里跑（一般是 dependency 没设对）
-        #    同一个 array job 的不同 task 共用目录是正常的，不算
-        running = {}
-        for j in jobs:
-            if j["state"] in ACTIVE and j.get("workdir"):
-                running.setdefault((j["cluster"], j["workdir"]), []).append(j)
-        for (cluster, d), js in sorted(running.items()):
-            if len({base_jid(j["id"]) for j in js}) > 1:
-                out.append({"type": "same_dir", "cluster": cluster, "dir": d,
-                            "jobs": sorted(j["id"] for j in js),
-                            "stale": any(j.get("stale") for j in js)})
-        # 2) 目录太大 / 文件太多（只对读过的目录有数）
-        limit_kb = self.config.get("dir_size_warn_gb", 30) * 1024 * 1024
-        limit_files = self.config.get("dir_files_warn", 50)
+        # 1) 读过的目录：OUTCAR 的 LOOP 时间不对劲（VASP，只报还在跑的）+ 插件报的问题（warn / error）
         by_dir = {}
         for j in jobs:
             if j.get("workdir"):
-                by_dir.setdefault(dir_key(j["cluster"], j["workdir"]), []).append(j["id"])
+                by_dir.setdefault(dir_key(j["cluster"], j["workdir"]), []).append(j)
         for dk, ins in sorted(self.inspect_dirs.items()):
-            size = ins.get("size_kb")
             if dk not in by_dir:
                 continue
             cluster, _, d = dk.partition("\u0000")
-            if size and size > limit_kb:
-                out.append({"type": "big_dir", "cluster": cluster, "dir": d, "size_kb": size,
-                            "jobs": sorted(by_dir[dk])})
-            # 3) OUTCAR 的 LOOP 时间不对劲（只报还在跑的 job，跑完的在展开后能看到）
+            ids = sorted(j["id"] for j in by_dir[dk])
             warn = (ins.get("loop") or {}).get("warn")
-            running_here = sorted(j["id"] for j in jobs if j["state"] in ACTIVE
-                                  and j.get("workdir") and dir_key(j["cluster"], j["workdir"]) == dk)
-            if warn and running_here:
+            running_here = sorted(j["id"] for j in by_dir[dk] if j["state"] in ACTIVE)
+            if warn and running_here and self.plugin_reg.is_enabled("vasp_status"):
                 out.append({"type": "slow_loop", "cluster": cluster, "dir": d, "jobs": running_here,
                             "loop": ins["loop"], "reason": warn})
-            count = ins.get("count")
-            if limit_files and count and count > limit_files:
-                out.append({"type": "many_files", "cluster": cluster, "dir": d, "count": count,
-                            "jobs": sorted(by_dir[dk])})
+            for pname, pr in (ins.get("plugins") or {}).items():
+                if not self.plugin_reg.is_enabled(pname):
+                    continue
+                for f in pr.get("findings") or []:
+                    if f.get("level") in ("warn", "error"):
+                        out.append({"type": "plugin", "cluster": cluster, "dir": d, "jobs": ids, "plugin": pname,
+                                    "level": f["level"], "message": f["message"], "action": f.get("action")})
+        # 2) "看 job 列表"的插件（plugins/ 里 kind = jobs）：快超时、同目录多个 job、目录太大、release 提示……
+        ctx = {"jobs": jobs, "inspect": dict(self.inspect_dirs), "config": self.config, "scheduler_for": self.scheduler_for,
+               "dir_key": dir_key, "split_key": lambda k: tuple(k.split("\u0000", 1))}
+        for p in self.plugin_reg.enabled("jobs"):
+            try:
+                pctx = {**ctx, "options": p.options(self.config)}
+                out.extend(p.call("alerts", pctx) or [])
+                for cluster in sorted({j["cluster"] for j in jobs}):
+                    for f in p.call("analyze_jobs", {**pctx, "cluster": cluster, "jobs": [j for j in jobs if j["cluster"] == cluster]}) or []:
+                        if str(f.get("level", "")).lower() in ("warn", "error"):
+                            out.append({"type": "plugin", "cluster": cluster, "dir": f.get("dir") or "", "jobs": list(f.get("jobs") or []),
+                                        "plugin": p.name, "level": f["level"].lower(), "message": str(f.get("message", ""))[:500],
+                                        "action": f.get("action")})
+            except Exception as e:  # noqa: BLE001  插件的 bug 不影响别的提醒
+                print(f"plugin {p.name} alerts failed: {type(e).__name__}: {e}")
+        for p in self.plugin_reg.enabled("jobs"):
+            try:
+                p.call("patch_alerts", out, {**ctx, "options": p.options(self.config)})
+            except Exception as e:  # noqa: BLE001
+                print(f"plugin {p.name} patch_alerts failed: {type(e).__name__}: {e}")
         return out
 
     def poll_cluster(self, c, force=False):
@@ -1388,6 +1431,86 @@ def api_pie_group():
         c.update(lists)
         backend.version += 1
     return jsonify({"ok": True, **lists})
+
+
+@app.route("/api/plugins")
+def api_plugins():
+    """插件面板：每个插件的清单、状态（本机缺依赖 / 集群上缺依赖 / 停用）"""
+    off = set(config.get("plugins_disabled") or [])
+    reg = backend.plugin_reg
+    return jsonify({"plugins": [{**p.info(), "enabled": p.name not in off, "why_off": reg.why_off(p), "values": p.options(config)}
+                                for p in reg.all],
+                    "errors": [{"source": s_, "error": e} for s_, e in reg.errors],
+                    "user_dir": pluginhost.user_dir()})
+
+
+@app.route("/api/plugins/toggle", methods=["POST"])
+def api_plugins_toggle():
+    """启用 / 停用一个插件：写进 config.yaml 的 plugins_disabled（顶层列表），马上生效"""
+    body = request.get_json(silent=True) or {}
+    name, on = body.get("name"), body.get("enabled")
+    if not backend.plugin_reg.get(name) or not isinstance(on, bool):
+        return jsonify({"ok": False, "error": "bad request"}), 400
+    off = [x for x in (config.get("plugins_disabled") or []) if x != name] + ([] if on else [name])
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, encoding="utf-8") as f:
+                text = configedit.set_top_list(f.read(), "plugins_disabled", off)
+            if (yaml.safe_load(text) or {}).get("plugins_disabled", []) != off:
+                raise ValueError("config.yaml edit did not round-trip")
+            tmp = CONFIG_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, CONFIG_PATH)
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            return jsonify({"ok": False, "error": str(e)}), 500
+    config["plugins_disabled"] = off
+    backend.plugin_reg.load_enabled()  # 刚打开的插件现在才 import（关掉的不用卸载，下次重启就不加载了）
+    with backend.lock:
+        backend.version += 1
+    return jsonify({"ok": True, "plugins_disabled": off})
+
+
+@app.route("/api/plugins/settings", methods=["POST"])
+def api_plugins_settings():
+    """插件中心里改一个设置项：按 MANIFEST settings 的类型检查，写进 config.yaml 的 plugin_options，马上生效。
+    body: {"name", "key", "value"}；value = null 恢复默认"""
+    body = request.get_json(silent=True) or {}
+    p = backend.plugin_reg.get(body.get("name"))
+    key, val = body.get("key"), body.get("value")
+    if not p or key not in p.settings:
+        return jsonify({"ok": False, "error": "unknown plugin or setting"}), 400
+    typ = p.settings[key].get("type", "string")
+    try:
+        if val is not None:
+            val = float(val) if typ == "number" else bool(val) if typ == "boolean" else str(val)
+            if typ == "number" and val == int(val):
+                val = int(val)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": f"{key} must be a {typ}"}), 400
+    opts = {k: dict(v) for k, v in (config.get("plugin_options") or {}).items()}
+    mine = opts.setdefault(p.name, {})
+    if val is None or val == p.settings[key].get("default"):
+        mine.pop(key, None)
+    else:
+        mine[key] = val
+    opts = {k: v for k, v in opts.items() if v}
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, encoding="utf-8") as f:
+                text = configedit.set_top_value(f.read(), "plugin_options", opts)
+            if ((yaml.safe_load(text) or {}).get("plugin_options") or {}) != opts:
+                raise ValueError("config.yaml edit did not round-trip")
+            tmp = CONFIG_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, CONFIG_PATH)
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            return jsonify({"ok": False, "error": str(e)}), 500
+    config["plugin_options"] = opts
+    with backend.lock:
+        backend.version += 1
+    return jsonify({"ok": True, "options": p.options(config)})
 
 
 @app.route("/api/visibility", methods=["POST"])

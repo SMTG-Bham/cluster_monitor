@@ -88,7 +88,9 @@ GET /attention?path=&since=24h&min_queue=10&min_queue_<集群>=N&ignore=sulis:co
       IDLE_CAPACITY（某分区我的真排队 < min_queue 而且有我能用上的空闲；只看用过的、网页上没折叠的、账户允许的分区，
       ignore= 或 config 的 ignore_partitions 可以再排除；有排队 job 没有 start_est 时会注明"调度器可能轮不到"）
       ?full=1 展开很长的 id 列表
-      NEAR_TIMEOUT（在跑、用了 90% 以上时限、没有续交的 afterany：链会断在这里）
+      NEAR_TIMEOUT（在跑、用了 90% 以上时限、没有续交的 afterany：链会断在这里）·
+      PLUGIN（插件对读过的目录报的问题，比如 VASP 在跑但 OUTCAR 很久没写；先 /job/<集群>/<id>?read=1 读一下目录才会有）
+GET /plugins                       加载了哪些插件（按计算程序检查工作目录的，见仓库 plugins/README.md）
 GET /capacity?cluster=           每个分区一行：节点 idle/mix/alloc/down、空闲 CPU / GPU、按每节点核数分（node_kinds，如 72:idle1/...）、
       我的 在跑 / 真排队、按每个 job 核数分（my_by_cpus，如 72:R3/PD5,112:R2/PD10）；同时申请好几个分区的 job 在每个分区行
       都算一次，multi_part 是这一行里有多少是这种（几行加起来时别重复算）、
@@ -119,6 +121,7 @@ POST /refresh[?cluster=<集群>][&wait=0]
 - 某个排队的 job 为什么不开始、大概什么时候：GET /why/<集群>/<jobid>
 - 新交一个去哪个分区可能快：GET /estimate?cluster=..&partition=..&ntasks=..（test-only，很粗）或 GET /suggest（历史模型，也很粗）
 - 某分区还能补交多少、为什么空着却不开始：GET /capacity?cluster=..（quota_*、can_start_now、bf_depth / queue_len）
+- 计算有没有出问题：/jobs 最后两列 type（判出来的程序：vasp、lammps…）和 health（ok | warn | error | done: 说明；插件刷新后自动检查在跑 job 的目录，带检查时间；- = 没查过 / 认不出）
 - 结束的 job 资源用得怎样：/jobs?state=ended 的 cpu_eff（CPU 时间 /(用时×核数)，开超线程满载约 0.5）、max_rss_mb、mem_eff（峰值/申请）
 """
 
@@ -308,7 +311,8 @@ def status(view):
 
 
 JOB_COLS = ["cluster", "jobid", "state", "n", "reason", "partition", "qos", "cpus", "gpus", "mem", "timelimit", "elapsed",
-            "submit", "start", "start_est", "ml_start", "end", "exit", "cpu_eff", "max_rss_mb", "mem_eff", "dep", "prio", "workdir", "name"]
+            "submit", "start", "start_est", "ml_start", "end", "exit", "cpu_eff", "max_rss_mb", "mem_eff", "dep", "prio", "workdir", "name",
+            "type", "health"]
 
 
 def job_row(j):
@@ -323,7 +327,17 @@ def job_row(j):
             j.get("end") if j["state"] not in ACTIVE and not pend else None,
             j.get("exit_code") if j["state"] not in ACTIVE and not pend else None,
             j.get("cpu_eff"), j.get("max_rss_mb"), j.get("mem_eff"),
-            dep_text(j), j.get("priority"), j.get("workdir"), j.get("name")]
+            dep_text(j), j.get("priority"), j.get("workdir"), j.get("name")] + health_cells(j)
+
+
+def health_cells(j):
+    """插件（job_type + 各程序的检查）对工作目录的结论：type = 判出来的程序，health = ok|warn|error|done[: 说明; …]（检查时间）"""
+    h = j.get("health")
+    if not h:
+        return [None, None]
+    lvl = h.get("level")
+    txt = (lvl + (": " + "; ".join(h["notes"]) if h.get("notes") else "") + f" (checked {str(h['at'])[:19]})") if lvl else None
+    return [" ".join(h.get("types") or []) or None, txt]
 
 
 def match_state(j, want):
@@ -469,6 +483,15 @@ def attention(view, alerts, release=None):
     how = a.get("key") if a.get("key") in ("full", "name") else "last2"
     groups = dir_groups(view, path, how)
     active_keys = {(cl, k) for k, per in groups.items() for cl in per}
+    # 插件报的问题（plugins/：只对读过的目录有）
+    for al in alerts or []:
+        if al.get("type") != "plugin" or al.get("cluster") not in names:
+            continue
+        js = [j for j in view.jobs if j["cluster"] == al["cluster"] and j["id"] in set(al.get("jobs") or [])]
+        if path and not any(view.match_path(j, path) for j in js):
+            continue
+        rows.append(["PLUGIN", al["cluster"], ids(al.get("jobs") or []), al.get("dir"),
+                     f"{al['plugin']} {al['level']}: {al['message']}", al.get("action") or None])
     # 快到时限、后面没有续交的（后端的 near_timeout 提醒）
     for al in alerts or []:
         if al.get("type") != "near_timeout" or al.get("cluster") not in names:

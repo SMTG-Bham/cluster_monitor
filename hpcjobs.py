@@ -604,6 +604,9 @@ def service_state():
         p = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup", f"{SERVICE}.cmd")
         return ("installed" if os.path.exists(p) else "not installed"), _("启动文件夹", "Startup folder")
     try:
+        if os.path.exists(os.path.expanduser(f"~/.config/systemd/user/{SERVICE}.service")):  # 用户服务
+            r = subprocess.run(["systemctl", "--user", "is-active", SERVICE], capture_output=True, text=True, timeout=5)
+            return r.stdout.strip() or "unknown", "systemd --user"
         r = subprocess.run(["systemctl", "is-active", SERVICE], capture_output=True, text=True, timeout=5)
         st = r.stdout.strip() or "unknown"
         if st in ("inactive", "unknown") and not os.path.exists(f"/etc/systemd/system/{SERVICE}.service"):

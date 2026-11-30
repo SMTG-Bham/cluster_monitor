@@ -57,6 +57,9 @@ A small web page you run on your own workstation to see, as tables, your jobs on
 Slurm and SGE (Son of Grid Engine) clusters: their state, which nodes they run on, and how many you have running /
 pending in each QoS, so you can decide where to submit the next job.
 
+How it is built and the rules it keeps (read-only, no secrets, ssh only when you ask, plugins ...):
+[docs/DESIGN.md](docs/DESIGN.md). Read it before sending a pull request.
+
 ### How it works
 
 **The page is decoupled from SSH**: every remote operation goes into one background task
@@ -307,6 +310,29 @@ Ended jobs carry `cpu_eff` (CPU time / (elapsed × CPUs); about 0.5 at full load
 A cluster can have `path_aliases: {"/rds/projects/...": "/home/me/project"}` in `config.yaml` so both spellings of a
 symlinked folder match `path=`.
 
+### Plugins (per-code checks)
+Modelled on VS Code extensions: each plugin is a Python sub-package with a `MANIFEST` dict (category, tags, settings,
+`depends`, `appliesTo`, requirements on your machine and on the cluster) and plain functions, found dynamically in
+`plugins/`, `~/.config/hpcjobs/plugins/`, `plugin_dirs`, or pip packages (entry point group `hpc_dashboard.plugins`).
+- **Job type detection** (`job_type`): VASP (INCAR + POSCAR + POTCAR; KPOINTS optional), LAMMPS, CP2K, QE, Gaussian,
+  ORCA, CASTEP, FHI-aims, ABINIT, Q-Chem, GROMACS, NWChem, SIESTA, and (via `fem_status`) Abaqus, CalculiX, ANSYS,
+  LS-DYNA, Code_Aster, COMSOL, Elmer, OpenFOAM, from file names plus signatures grepped in small files.
+  Per-code plugins depend on it and run only on their type.
+- **Per-code checks**: `vasp_status` (custodian-style error catalogue, SCF stuck at NELM, rising / positive energy,
+  hung job, converged), `vasp_progress` (pymatgen on the cluster: energies and max forces), `lammps_status`
+  (progress, thermo sparklines, ERROR catalogue, dangerous builds), `code_status` and `fem_status` (normal
+  termination, errors, non-convergence for the other codes).
+- **Status icons** before the job state (green ✓ ok, yellow ! warning, red ✗ problem, grey ✓ finished), from a
+  light check of running jobs' folders after each refresh (one extra ssh per cluster, cheap plugins only; switch
+  `auto_check_running` in `job_type`) and from expanding a job. 8786 `/jobs` has them as the `type` / `health` columns.
+- The dashboard's own checks are plugins too: `dir_size`, `same_dir`, `near_timeout`, `slurm_release`.
+
+The **🧩 Plugins** button in the top bar opens the plugin center: search, plugins grouped by category, on / off
+switches, settings as input fields (saved to `config.yaml`, effective immediately), dependencies and why a plugin is
+inactive. Cluster-side requirements (e.g. `pymatgen`) are checked before each run and reported with the install
+command; nothing is installed. See [plugins/README.md](plugins/README.md) to write your own. A plugin's command
+runs under your cluster account: install only plugins you trust.
+
 ### MCP server (port 8788)
 The same data as the agent API, as [MCP](https://modelcontextprotocol.io) tools, so an agent such as Claude Code can call them
 directly instead of reading the guide and building curl commands. Streamable HTTP transport, plain JSON replies, no extra
@@ -403,6 +429,9 @@ registering it in `schedulers/__init__.py`.
 
 在你自己的工作电脑上跑一个小网页，用表格看多个 Slurm / SGE 集群上你的作业状态、
 跑在哪个节点、每个 QoS 上你跑了/排了多少，方便决定下一个 job 往哪交。
+
+设计思路和必须遵守的原则（只读、不碰密码 / 2FA、只在你要求时 ssh、插件化……）见
+[docs/DESIGN.md](docs/DESIGN.md)（英文），提 PR 前请先看。
 
 ### 原理
 
@@ -601,6 +630,23 @@ ssh-agent，所以 key 不能设密码；macOS 的 LaunchAgent 在你的登录�
 额度用了多少 / 还剩多少、sdiag 回填深度）、`/estimate?like=<jobid>`（sbatch --test-only，Slurm 自己的开始时间估计，不会提交）、`/attention?path=`（挂起 + release 命令、不会开始、
 超时没续、失败 / OOM、同目录多条链、双交一边已开始 + scancel、哪里该补交）、`/job/集群/id?read=1`、`/suggest`、
 `POST /refresh?cluster=`。例子见上面英文部分。集群可以在 `config.yaml` 里写 `path_aliases`，让软链接的两种路径都能被 `path=` 匹配。
+
+### 插件（按计算程序检查）
+参考 VS Code 的扩展：每个插件是一个 Python 子包，里面一个 `MANIFEST` 字典（类别、标签、设置项、`depends` 依赖、`appliesTo` 适用类型、
+本机和集群上的依赖）和几个函数；从 `plugins/`、`~/.config/hpcjobs/plugins/`、`plugin_dirs` 和 pip 包（入口点 `hpc_dashboard.plugins`）动态加载。
+- **判定 job 类型**（`job_type`）：VASP（INCAR + POSCAR + POTCAR，KPOINTS 可以没有）、LAMMPS、CP2K、QE、Gaussian、ORCA、CASTEP、
+  FHI-aims、ABINIT、Q-Chem、GROMACS、NWChem、SIESTA，以及（`fem_status` 补充的）Abaqus、CalculiX、ANSYS、LS-DYNA、Code_Aster、
+  COMSOL、Elmer、OpenFOAM；按文件名，加上在小文件里 grep 特征。各程序的插件依赖它，只对自己的类型运行。
+- **各程序的检查**：`vasp_status`（参考 custodian 的报错表、电子步顶到 NELM、能量上升 / 为正、卡住、收敛）、`vasp_progress`（集群上用
+  pymatgen：能量和最大受力）、`lammps_status`（进度、thermo 小折线、ERROR 表、dangerous builds）、`code_status` 和 `fem_status`
+  （其他程序的正常结束、报错、不收敛）。
+- **作业状态前的图标**（绿 ✓ 正常、黄 ! 警告、红 ✗ 有问题、灰 ✓ 已结束）：每次刷新后对在跑 job 的目录做一次轻量检查（每个集群多一次 ssh，
+  只跑便宜的插件；`job_type` 的 `auto_check_running` 可以关），展开 job 时也会更新。8786 的 `/jobs` 里是 `type` / `health` 两列。
+- dashboard 自带的检查也是插件：`dir_size`、`same_dir`、`near_timeout`、`slurm_release`。
+
+顶栏的 **🧩 插件** 按钮打开插件中心：可以搜索，按类别分组，开关、直接改设置（写进 config.yaml，马上生效），显示依赖和没生效的原因。
+集群上的依赖（比如 pymatgen）运行前先检查，缺了给出安装命令，不会自动装。自己写插件见 [plugins/README.md](plugins/README.md)。
+插件的命令用你的集群账户运行，只装信得过的。
 
 ### MCP 服务器（8788 端口）
 和 8786 同一套数据，包成 [MCP](https://modelcontextprotocol.io) 工具，Claude Code 之类的 agent 可以直接当工具调用，不用先读说明再拼 curl。

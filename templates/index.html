@@ -8,13 +8,52 @@
 <link rel="icon" href="static/icon-192.png">
 <link rel="apple-touch-icon" href="static/icon-192.png">
 <title>HPC Job Dashboard</title>
+<script>
+// 主题在页面画出来之前就定好（避免先闪一下深色）：theme = auto / dark / light，cvd = 色盲友好配色；存在这台设备的浏览器里
+(function(){
+  var r = document.documentElement, t = "dark", c = false;
+  try{ t = JSON.parse(localStorage.getItem("hpcdash.theme") || '"dark"'); c = JSON.parse(localStorage.getItem("hpcdash.cvd") || "false"); }catch(e){}
+  r.dataset.theme = t === "auto" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : (t === "light" ? "light" : "dark");
+  if (c) r.dataset.cvd = "1";
+})();
+</script>
 <style>
   :root{
     --bg:#0f1117; --panel:#161922; --panel2:#1b1f2a; --border:#2a2e3a; --text:#e6e8ee; --muted:#8b90a0;
     --accent:#5b8def; --row-hover:#1e2330; --child:#12151d;
     --ok:#2ecc71; --warn:#f1c40f; --bad:#e74c3c; --held:#5dade2; --gold:#e0a82e; --rk-others:#2c5f9e; --purple:#8e44ad; --orange:#e67e22;
     /* 图表：分类色（色盲校验过，暗色背景）+ 别人 / 宕机的灰 */
-    --c1:#3987e5; --c2:#d95926; --c3:#199e70; --c-other:#3a4052; --c-down:#4a5063; --c-idle:#2b3142; --c-grid:#232733;
+    --c1:#3987e5; --c2:#d95926; --c3:#199e70; --c-other:#3a4052; --c-down:var(--zero); --c-idle:#2b3142; --c-grid:#232733;
+    /* 提示框 / 标签的底色和字色（主题切换时一起换） */
+    --err-bg:#3a1f1f; --err-bd:#6b2b2b; --err-fg:var(--err-fg); --bad-bg:var(--bad-bg); --warn-bg:var(--warn-bg); --held-bg:var(--held-bg); --ok-bg:var(--ok-bg);
+    --best-bg:var(--best-bg); --sel-bg:var(--sel-bg); --cfg-bg:#1f2c48; --cfg-fg:#9db8f5; --alert-bg:#2e2610; --alert-bd:#5c4a14;
+    --rec-bg:#14261b; --rec-bd:#2c5a3a; --flash:#2c4a80; --zero:var(--zero); --child-bd:var(--child-bd); --shadow:rgba(0,0,0,.45);
+    --dep-fg:var(--dep-fg); --purple-fg:var(--purple-fg); --h-bad:#ff7b6b; --on-fill:#1a1300;
+    /* 作业状态前的图标（插件结论） */
+    --h-ok:#2fb344; --h-warn:#e0a800; --h-err:#e5484d;
+    color-scheme:dark;
+  }
+  /* 浅色主题：只换底色、文字、边框和提示框；状态颜色的含义不变（绿 = 在跑、黄 = 排队……），为了在白底上看得清稍微调深 */
+  :root[data-theme=light]{
+    --bg:#f4f5f8; --panel:#ffffff; --panel2:#eef0f4; --border:#d8dbe2; --text:#1c2029; --muted:#626977;
+    --accent:#2f6fd6; --row-hover:#edf2fb; --child:#f8f9fb;
+    --ok:#1f9d55; --warn:#9a7400; --bad:#d63a2b; --held:#2b84c4; --gold:#a87a00; --rk-others:#8fb0dc; --purple:#8e44ad; --orange:#d35400;
+    --c-other:#c7ccd6; --c-down:#aeb4c0; --c-idle:#e2e5eb; --c-grid:#e6e8ee;
+    --err-bg:#fdecea; --err-bd:#f2b8b0; --err-fg:#b42318; --bad-bg:#fde2df; --warn-bg:#fff1bf; --held-bg:#dcecf8; --ok-bg:#ddf3e5;
+    --best-bg:#e3f5e9; --sel-bg:#dbe6fa; --cfg-bg:#e3ebfb; --cfg-fg:#2c5bb8; --alert-bg:#fffaea; --alert-bd:#efd27e;
+    --rec-bg:#eaf7ef; --rec-bd:#a6d9b8; --flash:#c7dafb; --zero:#b5bac5; --child-bd:#eceef2; --shadow:rgba(20,30,50,.16);
+    --dep-fg:#7a52bf; --purple-fg:#7b3fb0; --h-bad:#c8402d;
+    --h-ok:#1f9d55; --h-warn:#c99400; --h-err:#d63a2b;
+    color-scheme:light;
+  }
+  /* 色盲友好（Okabe-Ito 配色）：红绿换成蓝绿 / 朱红，紫换成红紫，图标本身还有 ✓ ! ✗ 形状区分 */
+  :root[data-cvd="1"]{
+    --ok:#009e73; --bad:#d55e00; --held:#56b4e9; --purple:#cc79a7; --orange:#e69f00; --warn:#f0e442; --gold:#e6b000;
+    --h-ok:#009e73; --h-warn:#e6b000; --h-err:#d55e00; --dep-fg:#cc79a7; --purple-fg:#d98cb8; --h-bad:#e8803a; --err-fg:#f0a070;
+  }
+  :root[data-cvd="1"][data-theme=light]{
+    --ok:#00845f; --bad:#c45400; --held:#2a8fc9; --warn:#8a6d00; --gold:#9a7500; --h-warn:#c99400;
+    --dep-fg:#a8507f; --purple-fg:#a8507f; --h-bad:#b84d00; --err-fg:#a84500;
   }
   *{box-sizing:border-box;}
   body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);font-size:13px;}
@@ -29,7 +68,7 @@
           position:relative;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .dd-btn::after{content:"▾";position:absolute;right:9px;color:var(--muted);}
   .dd-panel{display:none;position:absolute;top:calc(100% + 4px);left:0;z-index:20;min-width:220px;max-height:70vh;overflow:auto;
-            background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:4px 0;box-shadow:0 8px 24px rgba(0,0,0,.4);}
+            background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:4px 0;box-shadow:0 8px 24px var(--shadow);}
   .dd.open .dd-panel{display:block;}
   .dd-row{display:flex;align-items:center;gap:8px;padding:4px 12px;font-size:13px;white-space:nowrap;}
   .dd-row:hover{background:var(--row-hover);}
@@ -47,7 +86,15 @@
   h2{font-size:13px;font-weight:600;margin:0 0 8px;color:var(--muted);display:flex;align-items:center;gap:8px;}
   h2 button{font-size:11px;padding:1px 8px;}
   h2 .muted{font-weight:400;}
-  .errbox{background:#3a1f1f;border:1px solid #6b2b2b;color:#ff9d9d;padding:7px 10px;border-radius:6px;margin-bottom:12px;font-size:12px;}
+  h2{flex-wrap:wrap;} h2 button{white-space:nowrap;}
+  /* 说明文字默认藏起来，点标题旁边的 ? 才显示（每个区块各自开关） */
+  .hint{display:none !important;}
+  .hint.show{display:block !important;}
+  h2 .hint.show, .drawer-h .hint.show{flex-basis:100%;order:9;line-height:1.5;}
+  .qbtn{width:18px;height:18px;padding:0;border-radius:50%;font-size:11px;line-height:16px;text-align:center;color:var(--muted);flex:none;}
+  .qbtn.on{color:var(--accent);border-color:var(--accent);}
+  .drawer-h{flex-wrap:wrap;align-items:center;}
+  .errbox{background:var(--err-bg);border:1px solid var(--err-bd);color:var(--err-fg);padding:7px 10px;border-radius:6px;margin-bottom:12px;font-size:12px;}
   .errbox div{word-break:break-all;}
 
   /* QoS 面板 */
@@ -55,39 +102,39 @@
   .card{background:var(--panel);border:1px solid var(--border);border-radius:8px;overflow-x:auto;}
   .card-h{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border);font-weight:600;}
   .card-h .muted{font-weight:400;}
-  .card-err{padding:10px 12px;color:#ff9d9d;font-size:12px;word-break:break-all;}
+  .card-err{padding:10px 12px;color:var(--err-fg);font-size:12px;word-break:break-all;}
   table{border-collapse:collapse;width:100%;}
   th{font-weight:500;color:var(--muted);text-align:left;font-size:12px;padding:6px 10px;border-bottom:1px solid var(--border);white-space:nowrap;background:var(--panel);}
   td{padding:5px 10px;border-bottom:1px solid var(--border);white-space:nowrap;vertical-align:middle;}
   .qos td{font-variant-numeric:tabular-nums;}
   .qos tbody tr{cursor:pointer;}
   .qos tbody tr:hover{background:var(--row-hover);}
-  .qos tr.sel{background:#22304d;}
+  .qos tr.sel{background:var(--sel-bg);}
   .qos tr.idle td.qname{color:var(--muted);}
   .qos .note{display:block;color:var(--muted);font-size:11px;white-space:normal;}
   .qos .lim{color:var(--muted);}
   .qos .tres{white-space:normal;word-break:break-all;min-width:110px;font-size:12px;}
   .qos tr.full td.mine{color:var(--warn);}
   .qos tr.subfull td.mine{color:var(--bad);}
-  .qos tr.down td.qname{color:#ff9d9d;}
+  .qos tr.down td.qname{color:var(--err-fg);}
   .qos tr.mine-row td.qname{font-weight:600;}
   .qos .idle-n{color:var(--ok);}
   #partChip{cursor:pointer;}
-  .n-r{color:var(--ok);} .n-pd{color:var(--warn);} .n-held{color:var(--held);} .n-never{color:var(--bad);} .n-0{color:#4a5063;}
+  .n-r{color:var(--ok);} .n-pd{color:var(--warn);} .n-held{color:var(--held);} .n-never{color:var(--bad);} .n-0{color:var(--zero);}
   .tag{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;margin-left:5px;vertical-align:1px;}
-  .tag.full{background:#4a3b10;color:var(--warn);} .tag.subfull{background:#4a1c1c;color:#ff9d9d;}
-  .tag.cfg{background:#1f2c48;color:#9db8f5;}
+  .tag.full{background:var(--warn-bg);color:var(--warn);} .tag.subfull{background:var(--bad-bg);color:var(--err-fg);}
+  .tag.cfg{background:var(--cfg-bg);color:var(--cfg-fg);}
 
   /* Job 表格 */
   .tablewrap{background:var(--panel);border:1px solid var(--border);border-radius:8px;overflow-x:auto;}
   #jobs th{position:sticky;top:0;}
   #jobs tbody tr.grp:hover, #jobs tbody tr.one:hover{background:var(--row-hover);}
   #jobs tr.child{background:var(--child);}
-  #jobs tr.child td{border-bottom-color:#1d212b;}
+  #jobs tr.child td{border-bottom-color:var(--child-bd);}
   #jobs tr.child:has(+ tr.detail) td{border-bottom:none;padding-bottom:2px;}
   #jobs tr.child td.name{padding-left:28px;color:var(--muted);}
   #jobs tr.flash{animation:flash 1.6s ease-out;}
-  @keyframes flash{0%{background:#2c4a80;}100%{background:transparent;}}
+  @keyframes flash{0%{background:var(--flash);}100%{background:transparent;}}
   td.tog{width:26px;padding:0 0 0 10px;color:var(--muted);cursor:pointer;user-select:none;}
   tr.grp td{cursor:pointer;}
   .tri{display:inline-block;transition:transform .12s;font-size:10px;}
@@ -113,15 +160,15 @@
   /* 排队积压 */
   /* QoS → 分区 树 */
   .qos td.tog{width:22px;padding:0 0 0 10px;}
-  .qos tr.lvl1 td{background:var(--child);border-bottom-color:#1d212b;}
+  .qos tr.lvl1 td{background:var(--child);border-bottom-color:var(--child-bd);}
   .qos tr.lvl1 td.qname{padding-left:30px;color:var(--text);}
-  .qos tr.lvl1 td.qname::before{content:"└ ";color:#4a5063;}
+  .qos tr.lvl1 td.qname::before{content:"└ ";color:var(--zero);}
   .qos tr.lvl1.idle td.qname{color:var(--muted);}
   .qos tr.other td.qname{color:var(--muted);font-style:italic;}
   .qos tr.open .tri{transform:rotate(90deg);}
   .qos td.limits{white-space:normal;color:var(--muted);font-size:12px;min-width:150px;}
   .qos td.limits b{font-weight:500;color:var(--text);}
-  .h-ok{color:var(--ok);} .h-mid{color:var(--warn);} .h-bad{color:#ff7b6b;} .h-held{color:var(--held);}
+  .h-ok{color:var(--ok);} .h-mid{color:var(--warn);} .h-bad{color:var(--h-bad);} .h-held{color:var(--held);}
   .card-foot{padding:7px 12px;font-size:12px;color:var(--muted);border-top:1px solid var(--border);}
   .card-foot b{color:var(--text);font-weight:500;}
   details.cut{border-top:1px solid var(--border);}
@@ -131,7 +178,7 @@
   details.how summary{cursor:pointer;}
   details.how div{padding:6px 0 0 14px;line-height:1.6;max-width:900px;}
   .stale-note{padding:6px 12px;font-size:12px;color:var(--warn);border-bottom:1px solid var(--border);}
-  .tag.auth{background:#4a3b10;color:var(--warn);}
+  .tag.auth{background:var(--warn-bg);color:var(--warn);}
   #jobs tr.stale td{opacity:.55;}
   .est{margin-left:6px;font-size:12px;}
   /* 后台进度 */
@@ -139,7 +186,7 @@
   #progBar{height:100%;width:0;background:var(--accent);transition:width .3s;}
   #prog.busy #progBar.indet{width:30%;animation:indet 1.2s linear infinite;}
   @keyframes indet{0%{margin-left:-30%;}100%{margin-left:100%;}}
-  #progText{color:#9db8f5;}
+  #progText{color:var(--cfg-fg);}
   button:disabled{opacity:.6;cursor:default;}
   .card-h .at{margin-left:auto;font-weight:400;}
   .card-h .cref{font-size:12px;line-height:1;padding:2px 6px;margin-left:2px;}
@@ -157,8 +204,8 @@
   .insp .v{font-variant-numeric:tabular-nums;}
   .insp .last{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--muted);font-size:11px;}
   .insp button{font-size:11px;padding:1px 8px;}
-  .ok-tag{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:#173a26;color:var(--ok);}
-  .bad-tag{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:#4a1c1c;color:#ff9d9d;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;}
+  .ok-tag{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:var(--ok-bg);color:var(--ok);}
+  .bad-tag{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:var(--bad-bg);color:var(--err-fg);max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;}
   .insp-full{display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:10px;margin:8px 0 2px 18px;}
   .insp-full pre{margin:0;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px;font-size:11px;line-height:1.45;max-height:340px;overflow:auto;white-space:pre;}
   .insp-full h4{margin:0 0 4px;font-size:11px;font-weight:500;color:var(--muted);}
@@ -166,20 +213,20 @@
   @media (max-width:900px){ .insp-full{grid-template-columns:1fr;} }
   /* 提醒 */
   #alerts{margin-bottom:12px;}
-  .alertbox{background:#2e2610;border:1px solid #5c4a14;border-radius:6px;padding:6px 10px;font-size:12px;}
+  .alertbox{background:var(--alert-bg);border:1px solid var(--alert-bd);border-radius:6px;padding:6px 10px;font-size:12px;}
   .alertbox .ah{color:var(--warn);font-weight:600;margin-right:8px;}
   .alertbox .ah button{font-size:11px;padding:0 7px;margin-left:8px;font-weight:400;}
   .alertbox .ai{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;padding:2px 0;}
-  .alertbox .ai .k{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:#4a3b10;color:var(--warn);}
-  .alertbox .ai .k.big{background:#4a1c1c;color:#ff9d9d;}
-  .alertbox .ai .k.held{background:#163246;color:var(--held);}
+  .alertbox .ai .k{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:var(--warn-bg);color:var(--warn);}
+  .alertbox .ai .k.big{background:var(--bad-bg);color:var(--err-fg);}
+  .alertbox .ai .k.held{background:var(--held-bg);color:var(--held);}
   .alertbox .ai .p{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--muted);word-break:break-all;cursor:copy;}
   .alertbox .ai .p:hover{color:var(--accent);}
-  .alertbox .ai .cmd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#1b1f2a;border:1px solid var(--border);border-radius:4px;padding:0 6px;color:var(--text);word-break:break-all;cursor:copy;}
+  .alertbox .ai .cmd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--panel2);border:1px solid var(--border);border-radius:4px;padding:0 6px;color:var(--text);word-break:break-all;cursor:copy;}
   .alertbox .ai .cmd:hover{border-color:var(--accent);}
   .alertbox .ai a{color:var(--text);cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;text-decoration:underline dotted;}
   .alertbox .ai a:hover{color:var(--accent);}
-  .insp .size.big{color:#ff9d9d;font-weight:600;}
+  .insp .size.big{color:var(--err-fg);font-weight:600;}
   /* 排队历史 */
   #histH{margin-top:22px;}
   .hist-ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;}
@@ -187,7 +234,7 @@
   .hist td{font-variant-numeric:tabular-nums;}
   .hist.stats tbody tr{cursor:pointer;}
   .hist.stats tbody tr:hover{background:var(--row-hover);}
-  .hist.stats tr.sel{background:#22304d;}
+  .hist.stats tr.sel{background:var(--sel-bg);}
   .hist td.name{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;max-width:320px;overflow:hidden;text-overflow:ellipsis;}
   .hist .more{padding:8px 12px;color:var(--muted);font-size:12px;}
   /* 排队预测 */
@@ -196,12 +243,12 @@
   #mlStatus table{margin-top:6px;}
   #mlForm label{font-size:13px;color:var(--muted);}
   #mlForm input[type=number]{width:72px;}
-  #mlResult tr.best td{background:#1d3324;}
+  #mlResult tr.best td{background:var(--best-bg);}
   .ml td{font-variant-numeric:tabular-nums;}
   .ml .rng{color:var(--muted);font-size:12px;margin-left:4px;}
-  .est.ml-est .lbl{color:#b39ddb;}
-  .dep-n{color:#b39ddb;}
-  .tag.fast{background:#1d3324;color:var(--ok);}
+  .est.ml-est .lbl{color:var(--dep-fg);}
+  .dep-n{color:var(--dep-fg);}
+  .tag.fast{background:var(--best-bg);color:var(--ok);}
   .qos .rng{color:var(--muted);font-size:11px;margin-left:4px;}
   .qos .ub{color:var(--muted);font-size:11px;margin-left:6px;white-space:nowrap;}
   .rank{font-size:11px;margin-left:4px;white-space:nowrap;cursor:help;}
@@ -219,6 +266,44 @@
   .viz .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px;}
   .viz .legend i.line{height:2px;width:12px;vertical-align:3px;}
   .viz .empty{padding:14px 0;}
+  .pl{margin-top:6px;font-size:12px;}
+  .spark svg{vertical-align:middle;}
+  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);z-index:40;background:var(--bg);border-left:1px solid var(--border);
+          box-shadow:-8px 0 24px var(--shadow);overflow:auto;padding:0 14px 20px;transform:translateX(105%);transition:transform .18s;}
+  .drawer.open{transform:none;}
+  .drawer-h{position:sticky;top:0;background:var(--bg);display:flex;gap:10px;align-items:baseline;padding:12px 0 8px;border-bottom:1px solid var(--border);z-index:1;}
+  .drawer-h b{font-size:15px;} .drawer-h .muted{font-size:11px;} .drawer-h button{padding:2px 9px;}
+  .pl-cat{margin:14px 0 4px;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;}
+  .plc .tag-b{font-size:10px;border:1px solid var(--border);border-radius:8px;padding:0 6px;color:var(--muted);}
+  .plc.off{opacity:.55;}
+  .plc .why{color:var(--h-err);font-size:11px;}
+  .pl-search{width:100%;box-sizing:border-box;margin:8px 0 2px;padding:5px 9px;font-size:13px;}
+  .hi{display:inline-block;width:15px;height:15px;line-height:15px;border-radius:50%;text-align:center;font-size:10px;font-weight:700;
+      color:#fff;background:var(--c);margin-right:4px;vertical-align:1px;cursor:help;}
+  .theme-pop{position:absolute;top:calc(100% + 4px);right:0;z-index:20;background:var(--panel);border:1px solid var(--border);border-radius:8px;
+             padding:8px 12px;box-shadow:0 8px 24px var(--shadow);display:none;min-width:190px;font-size:13px;}
+  .theme-pop.open{display:block;}
+  .theme-pop label{display:flex;gap:8px;align-items:center;padding:3px 0;cursor:pointer;white-space:nowrap;}
+  .theme-pop .d{font-size:10.5px;color:var(--muted);white-space:normal;margin:0 0 4px 22px;}
+  .theme-pop hr{border:none;border-top:1px solid var(--border);margin:6px 0;}
+  #themeWrap{position:relative;}
+  .hi.done{background:transparent;color:var(--muted);border:1px solid var(--border);width:13px;height:13px;line-height:13px;}
+  .htype{font-size:10px;color:var(--muted);margin-right:4px;}
+  @media (max-width:600px){ .htype{display:none;} }
+  .plc .sets{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin-top:6px;align-items:center;}
+  .plc .sets label{color:var(--muted);}
+  .plc .sets input[type=number],.plc .sets input[type=text]{width:110px;padding:2px 6px;font-size:12px;}
+  .plc .sets .d{font-size:10.5px;color:var(--muted);grid-column:2;margin-top:-2px;}
+  .plc{border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin:6px 0;background:var(--panel);font-size:12px;}
+  .plc .plc-h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;}
+  .plc .plc-h b{font-size:14px;}
+  .plc .plc-h label{margin-left:auto;cursor:pointer;}
+  .plc .req{margin-top:4px;}
+  .plc .miss{color:var(--bad);}
+  .plc code{background:var(--bg);padding:1px 5px;border-radius:4px;}
+  .pl .pl-n{color:var(--accent);font-weight:600;cursor:help;}
+  .pl .pl-f{margin:2px 0 0 18px;}
+  .warn-tag{color:var(--on-fill);background:var(--warn);padding:0 5px;border-radius:3px;font-size:11px;}
   .viz .rk{margin:4px 0 12px;max-width:680px;}
   .viz .rk-h{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;}
   .viz .rk-h b{font-size:14px;}
@@ -246,6 +331,18 @@
   .viz .morepies .tri{display:inline-block;font-size:9px;transition:transform .15s;}
   .viz .morepies.open .tri{transform:rotate(90deg);}
   .viz .pie svg{flex:none;}
+  .viz .pie .pie-ring{display:flex;flex-direction:column;gap:2px;flex:none;cursor:zoom-in;}
+  #pieZoom{position:fixed;z-index:60;display:none;background:var(--panel);border:1px solid var(--border);border-radius:10px;
+           box-shadow:0 10px 30px var(--shadow);padding:10px 14px;pointer-events:none;max-width:min(560px,calc(100vw - 16px));}
+  #pieZoom.pinned{pointer-events:auto;}
+  #pieZoom svg text{font-family:inherit;fill:var(--muted);}
+  @keyframes goldPulse2{50%{opacity:.35;}}
+  #pieZoom .blink{animation:goldPulse2 1.6s ease-in-out infinite;}
+  #pieZoom h4{margin:0 0 6px;font-size:13px;}
+  #pieZoom .zr{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:4px 0;}
+  #pieZoom table{width:auto;font-size:12px;} #pieZoom td{padding:2px 8px 2px 0;border:none;}
+  #pieZoom td.n{text-align:right;font-variant-numeric:tabular-nums;}
+  #pieZoom .note2{font-size:10.5px;color:var(--muted);margin-top:4px;max-width:420px;white-space:normal;}
   .viz .pie .pt{min-width:0;font-size:12px;color:var(--muted);line-height:1.55;}
   .viz .pie .pt b{color:var(--text);font-size:13px;}
   .viz .pie .pt .pn{font-size:14px;cursor:help;border-bottom:1px dotted transparent;}
@@ -254,13 +351,13 @@
   .viz .pie .pt .sm{font-size:11px;}
   .note{font-size:10.5px;color:var(--muted);margin-left:5px;font-weight:400;}
   .gold{color:var(--gold) !important;}
-  .gold-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:9px;font-size:11px;font-weight:600;color:#1a1300;background:var(--gold);}
+  .gold-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:9px;font-size:11px;font-weight:600;color:var(--on-fill);background:var(--gold);}
   .full-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:9px;font-size:11px;color:var(--muted);border:1px solid var(--border);}
   .full-tag.tag-red{color:#fff;background:var(--bad);border-color:var(--bad);font-weight:600;}
   .full-tag.tag-purple{color:#fff;background:var(--purple);border-color:var(--purple);font-weight:600;}
-  .h-purple{color:#c39bff !important;}
+  .h-purple{color:var(--purple-fg) !important;}
   .h-orange{color:var(--orange) !important;}
-  .full-tag.tag-orange{color:#1a1000;background:var(--orange);border-color:var(--orange);font-weight:600;}
+  .full-tag.tag-orange{color:var(--on-fill);background:var(--orange);border-color:var(--orange);font-weight:600;}
   @keyframes goldPulse{50%{opacity:.35;}}
   .viz .blink{animation:goldPulse 1.6s ease-in-out infinite;}
   .viz .legend i.blink{animation:goldPulse 1.6s ease-in-out infinite;}
@@ -268,21 +365,24 @@
   .viz .pie .pt .nr{color:var(--bad);} .viz .pie .pt .nh{color:var(--held);}
   .viz .small-multiples{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px 18px;}
   #vizTip{position:fixed;pointer-events:none;background:var(--panel2);border:1px solid var(--border);border-radius:6px;
-    padding:6px 9px;font-size:12px;white-space:pre;z-index:50;display:none;box-shadow:0 2px 10px #0009;color:var(--text);}
-  #recBanner{margin:0 0 12px;padding:9px 14px;border:1px solid #2c5a3a;background:#14261b;border-radius:8px;font-size:14px;}
+    padding:6px 9px;font-size:12px;white-space:pre;z-index:50;display:none;box-shadow:0 2px 10px var(--shadow);color:var(--text);}
+  #recBanner{margin:0 0 12px;padding:9px 14px;border:1px solid var(--rec-bd);background:var(--rec-bg);border-radius:8px;font-size:14px;}
   #recBanner:empty{display:none;}
   #recBanner b{color:var(--ok);}
   #recBanner button{font-size:12px;padding:2px 9px;margin-left:8px;}
   #mlBest{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;font-size:13px;}
   #mlBest .c{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:4px 10px;}
   #autoSel{font-size:12px;}
-  #langBtn{font-size:12px;padding:5px 9px;}
+  #langBtn,#themeBtn{font-size:12px;padding:5px 8px;}
   #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--border);padding:6px 14px;border-radius:6px;opacity:0;transition:opacity .2s;pointer-events:none;}
   #toast.show{opacity:1;}
   @media (max-width:640px){
-    header{padding:8px 16px;} main{padding:12px 16px 40px;}
+    header{padding:8px 16px;position:relative;}  /* 手机上顶栏很高，不固定在顶上，免得挡住半个屏幕 */ main{padding:12px 16px 40px;}
     input[type=text]{width:100%;}
     #ovGrid{grid-template-columns:1fr;}
+    .theme-pop{left:0;right:auto;}
+    .alertbox .ai .cmd{max-height:5.4em;overflow:auto;display:block;}  /* 很长的 scontrol release 命令：手机上只露几行，可以滚，点一下照样复制 */
+    .alertbox .ai .p{font-size:11px;}
     .card{overflow-x:auto;}
   }
 </style>
@@ -312,6 +412,17 @@
   <span class="muted" id="summary"></span>
   <select id="autoSel"></select>
   <button id="refreshBtn" class="primary"></button>
+  <button id="plBtn">🧩 <span data-i18n="pl_title"></span></button>
+  <span id="themeWrap"><button id="themeBtn" data-i18n-title="th_title">🎨</button>
+    <div class="theme-pop" id="themePop">
+      <label><input type="radio" name="theme" value="dark"> <span data-i18n="th_dark"></span></label>
+      <label><input type="radio" name="theme" value="light"> <span data-i18n="th_light"></span></label>
+      <label><input type="radio" name="theme" value="auto"> <span data-i18n="th_auto"></span></label>
+      <hr>
+      <label><input type="checkbox" id="cvdChk"> <span data-i18n="th_cvd"></span></label>
+      <div class="d" data-i18n="th_cvd_d"></div>
+      <div class="d" data-i18n="th_local"></div>
+    </div></span>
   <button id="langBtn" title="Language / 语言"></button>
   <div id="prog"><div id="progBar"></div></div>
 </header>
@@ -321,22 +432,24 @@
   <div id="errors"></div>
   <div id="recBanner"></div>
 
-  <h2><span data-i18n="ov_title"></span> <button id="ovToggle"></button><button class="viewBtn" data-view="ov"></button>
-    <span class="muted" data-i18n="ov_hint"></span></h2>
+  <h2><span data-i18n="ov_title"></span> <button id="ovToggle"></button><button class="viewBtn" data-view="ov"></button><button class="qbtn" data-q="ov" data-i18n-title="q_title">?</button>
+    <span class="muted hint" data-q="ov" data-i18n="ov_hint"></span></h2>
+  <div class="hint" data-q="ov">
   <details class="how"><summary data-i18n="ov_how"></summary><div data-i18n-html="ov_how_body"></div></details>
   <details class="how"><summary data-i18n="bl_how"></summary><div data-i18n-html="bl_how_body"></div></details>
+  </div>
   <div id="ovGrid"></div>
 
   <div id="doneSec">
     <h2><span data-i18n="done_title"></span> <button id="doneToggle"></button>
-      <span id="doneCounts"></span></h2>
-    <div class="muted" id="doneSince"></div>
+      <span id="doneCounts"></span><button class="qbtn" data-q="done" data-i18n-title="q_title">?</button></h2>
+    <div class="muted hint" data-q="done" id="doneSince"></div>
     <div id="doneWrap" class="tablewrap"></div>
   </div>
 
   <h2>Jobs <button class="viewBtn" data-view="jobs"></button><button id="expandAll" data-i18n="expand_all"></button><button id="collapseAll" data-i18n="collapse_all"></button>
-    <span class="tag cfg" id="partChip" style="display:none"></span>
-    <span class="muted" data-i18n="jobs_hint"></span></h2>
+    <span class="tag cfg" id="partChip" style="display:none"></span><button class="qbtn" data-q="jobs" data-i18n-title="q_title">?</button>
+    <span class="muted hint" data-q="jobs" data-i18n="jobs_hint"></span></h2>
   <div id="ganttWrap" class="tablewrap viz"></div>
   <div class="tablewrap" id="jobsTableWrap">
     <table id="jobs">
@@ -349,8 +462,8 @@
     </table>
   </div>
 
-  <h2 id="histH"><span data-i18n="hist_title"></span> <button id="histToggle"></button><button class="viewBtn" data-view="hist"></button>
-    <span class="muted" data-i18n="hist_hint"></span></h2>
+  <h2 id="histH"><span data-i18n="hist_title"></span> <button id="histToggle"></button><button class="viewBtn" data-view="hist"></button><button class="qbtn" data-q="hist" data-i18n-title="q_title">?</button>
+    <span class="muted hint" data-q="hist" data-i18n="hist_hint"></span></h2>
   <div id="histWrap">
     <div class="hist-ctl">
       <select id="histDays">
@@ -370,9 +483,9 @@
   </div>
 
   <h2 id="mlH"><span data-i18n="ml_title"></span> <button id="mlToggle"></button><button class="viewBtn" data-view="ml"></button>
-    <button id="mlTrain"></button> <span class="muted" data-i18n="ml_hint"></span></h2>
+    <button id="mlTrain"></button><button class="qbtn" data-q="ml" data-i18n-title="q_title">?</button> <span class="muted hint" data-q="ml" data-i18n="ml_hint"></span></h2>
   <div id="mlWrap">
-    <details class="how"><summary data-i18n="ml_how"></summary><div data-i18n-html="ml_how_body"></div></details>
+    <details class="how hint" data-q="ml"><summary data-i18n="ml_how"></summary><div data-i18n-html="ml_how_body"></div></details>
     <div id="mlStatus" class="card"></div>
     <form class="hist-ctl" id="mlForm">
       <select id="mlCluster"></select>
@@ -381,14 +494,21 @@
       <label><span data-i18n="ml_nodes"></span> <input type="number" id="mlNodes" min="1" step="1"></label>
       <label><span data-i18n="ml_time"></span> <input type="number" id="mlTime" min="0" step="0.5"></label>
       <button type="submit" class="primary" data-i18n="ml_go"></button>
-      <span class="muted" data-i18n="ml_form_hint"></span>
+      <span class="muted hint" data-q="ml" data-i18n="ml_form_hint"></span>
     </form>
     <div id="mlBest"></div>
     <div id="mlResult" class="tablewrap"></div>
   </div>
+
 </main>
+<div id="plPanel" class="drawer" aria-hidden="true">
+  <div class="drawer-h"><b data-i18n="pl_title"></b><button class="qbtn" data-q="pl" data-i18n-title="q_title">?</button><span class="muted hint" data-q="pl" data-i18n="pl_hint"></span><span class="spacer"></span><button id="plClose" title="close">✕</button></div>
+  <input id="plSearch" class="pl-search" type="search" autocomplete="off" data-i18n-ph="pl_search">
+  <div id="plWrap"></div>
+</div>
 <div id="toast"></div>
 <div id="vizTip"></div>
+<div id="pieZoom"></div>
 
 <script>
 // ---------------- 中英文 ----------------
@@ -457,7 +577,20 @@ const I18N = {
     not_in_list: "这个 job 不在当前列表里（可能被筛选掉或超出历史窗口）",
     bg: "后台：", bg_working: "处理中", bg_steps: (d, n) => `（${d}/${n} 步）`, bg_more: n => ` · 还有 ${n} 个任务`,
     server_down: "连不上本机的 dashboard 服务",
-    al_never_run: "不会开始", al_held: "被挂起", al_near_timeout: "快超时",
+    al_never_run: "不会开始", al_held: "被挂起", al_near_timeout: "快超时", pl_no_summary: "（没有摘要）",
+    pl_title: "插件", pl_hint: "每个检查都能开关、改设置；自己写插件见仓库 plugins/README.md",
+    pl_enabled: "启用", pl_markers: "看到这些文件时运行", pl_local: "本机依赖", pl_remote: "集群上的依赖",
+    pl_missing_local: "本机缺：", pl_missing_on: c => `${c} 上缺：`, pl_ok_on: c => `${c} 上齐了`, pl_not_checked: "还没在集群上检查过（读一个目录后才知道）",
+    pl_settings: "设置（在 config.yaml 的 plugin_options 里改）", pl_where: d => `自己的插件放这里：${d}（一个插件一个文件夹，改了要重启 dashboard）`,
+    pl_load_err: "加载失败", pl_none: "没有插件",
+    pl_cat: {general: "通用", vasp: "VASP", lammps: "LAMMPS", codes: "其他计算程序", fem: "有限元 / CFD", slurm: "Slurm / 调度", other: "其他"},
+    pl_search: "搜索插件（名字、说明、标签，比如 vasp、lammps、收敛）", pl_depends: "依赖", pl_applies: "只对这些类型的 job", pl_auto: "刷新后对在跑的 job 自动跑",
+    pl_exports: "给其他插件提供 job 类型", pl_why: w => w.startsWith("needs plugin") ? `没生效：要先开 ${w.replace(/needs plugin /, "").replace(" (not installed)", "（没装）")}` : w.startsWith("missing local") ? `没生效：本机缺 ${w.slice(15)}` : w.startsWith("load error") ? `加载失败：${w.slice(12)}` : "",
+    pl_nomatch: "没有匹配的插件",
+    q_title: "说明（点一下显示 / 隐藏）", th_title: "主题 / 配色", th_dark: "深色", th_light: "浅色", th_auto: "跟随系统", th_cvd: "色盲友好配色",
+    th_cvd_d: "红绿换成蓝绿 / 朱红（Okabe-Ito 配色），颜色含义不变", th_local: "只记在这台设备的浏览器里",
+    h_ok: "在跑，没发现问题", h_warn: "有警告", h_error: "有问题", h_done: "已经正常结束 / 收敛", h_types: "类型", h_at: "检查时间", pl_builtin: "内置检查", pl_kind_folder: "读目录时运行", pl_kind_jobs: "每次刷新运行",
+    pl_set_hint: "改完回车或离开输入框就保存（写进 config.yaml，马上生效）；清空 = 恢复默认", pl_saved: "已保存",
     al_near_timeout_msg: "用了 90% 以上时限，后面没有续交的 job（链会断在这里）", min_left: n => `还剩 ${n} 分钟`,
     nr_dep: "（依赖的 job 失败 / 取消了，这个永远等不到；scancel 掉重交）",
     nr_time: "（申请的时长超过分区上限，scontrol update 改短或者换分区）",
@@ -552,6 +685,9 @@ const I18N = {
     hr_line: (lab, r, w) => `${lab ? lab + "：" : ""}在跑 ${r} · 排队 ${w}`, hr_lt: (l, u) => `&lt; 上限 ${l} ${u}`, hr_ge: (l, u) => `≥ 上限 ${l} ${u}`,
     hr_mine_part: "我在这里", hr_tip: "金色 = 在跑的 + 真正在排队的（不算挂起 / 等依赖）还没用满这个 QoS（或分区 QoS）的个人上限，现在多交 job 有机会马上用上空着的资源",
     c_use_line: (m, a, tot, unit) => `我占 ${m} · 在用 ${a} / ${tot} ${unit}`,
+    c_type_line: (ty, m, a, tot, pd) => `${ty}：我占 ${m} · 在用 ${a} / ${tot}${pd ? ` · 我排队要这种卡 ${pd}` : ""}`,
+    z_exact: "按真实比例画（卡片上的小图每块至少 30°，小的也看得见）", z_pct: "占比", z_types: "这个分区里有几种卡，每种一个圈",
+    z_pend_any: n => `我排队的里有 ${n} 个没指定卡的型号（哪种空了用哪种）`,
     c_pie_tip: (p, lab, v, tot, unit) => `${p}：${lab} ${v} / ${tot} ${unit}`,
     n_held: n => `${n} 挂起`, n_never: n => `${n} 不会开始`, n_dep: n => `${n} 等依赖`,
     held_tip: "被挂起（JobHeldUser / BadConstraints ……），自己 release 一下就能跑；不算在排队里",
@@ -662,7 +798,20 @@ const I18N = {
     not_in_list: "This job isn't in the current list (filtered out or outside the history window)",
     bg: "Background: ", bg_working: "working", bg_steps: (d, n) => ` (${d}/${n} steps)`, bg_more: n => ` · ${n} more queued`,
     server_down: "Can't reach the local dashboard server",
-    al_never_run: "won't start", al_held: "held", al_near_timeout: "near time limit",
+    al_never_run: "won't start", al_held: "held", al_near_timeout: "near time limit", pl_no_summary: "(no summary)",
+    pl_title: "Plugins", pl_hint: "turn each check on / off and change its settings; write your own: plugins/README.md in the repo",
+    pl_enabled: "enabled", pl_markers: "runs when these files are present", pl_local: "local requirements", pl_remote: "on the cluster",
+    pl_missing_local: "missing here: ", pl_missing_on: c => `missing on ${c}: `, pl_ok_on: c => `all there on ${c}`, pl_not_checked: "not checked on a cluster yet (read a folder first)",
+    pl_settings: "settings (change in config.yaml plugin_options)", pl_where: d => `Put your own in ${d} (one folder per plugin; restart the dashboard after changes)`,
+    pl_load_err: "failed to load", pl_none: "no plugins",
+    pl_cat: {general: "General", vasp: "VASP", lammps: "LAMMPS", codes: "Other codes", fem: "FEM / CFD", slurm: "Slurm / scheduler", other: "Other"},
+    pl_search: "Search plugins (name, description, tags, e.g. vasp, lammps, convergence)", pl_depends: "depends on", pl_applies: "only for jobs of type", pl_auto: "runs automatically on running jobs after refresh",
+    pl_exports: "provides the job type to other plugins", pl_why: w => w.startsWith("needs plugin") ? `Not active: turn on ${w.replace(/needs plugin /, "")} first` : w.startsWith("missing local") ? `Not active: missing locally ${w.slice(15)}` : w.startsWith("load error") ? `Failed to load: ${w.slice(12)}` : "",
+    pl_nomatch: "no matching plugins",
+    q_title: "Explanation (click to show / hide)", th_title: "Theme / colours", th_dark: "Dark", th_light: "Light", th_auto: "Follow system", th_cvd: "Colour-blind friendly",
+    th_cvd_d: "red / green become vermillion / bluish green (Okabe-Ito); meanings stay the same", th_local: "saved in this device's browser only",
+    h_ok: "running, no problems found", h_warn: "warnings", h_error: "problems", h_done: "finished normally / converged", h_types: "type", h_at: "checked", pl_builtin: "built-in check", pl_kind_folder: "runs when a folder is read", pl_kind_jobs: "runs on every refresh",
+    pl_set_hint: "Saved on Enter / leaving the field (to config.yaml, takes effect now); empty = default", pl_saved: "saved",
     al_near_timeout_msg: "over 90% of the time limit used and no follow-up job queued (the chain stops here)", min_left: n => `${n} min left`,
     nr_dep: "(a job it depends on failed / was cancelled; scancel and resubmit)",
     nr_time: "(time limit exceeds the partition's; shorten it with scontrol update or use another partition)",
@@ -757,6 +906,9 @@ const I18N = {
     hr_line: (lab, r, w) => `${lab ? lab + ": " : ""}running ${r} · waiting ${w}`, hr_lt: (l, u) => `&lt; limit ${l} ${u}`, hr_ge: (l, u) => `≥ limit ${l} ${u}`,
     hr_mine_part: "mine here", hr_tip: "Gold = running + genuinely queued (not held / on deps) is still under this QoS's (or partition QoS's) per-user limit, so submitting more could use idle resources right away",
     c_use_line: (m, a, tot, unit) => `mine ${m} · in use ${a} / ${tot} ${unit}`,
+    c_type_line: (ty, m, a, tot, pd) => `${ty}: mine ${m} · in use ${a} / ${tot}${pd ? ` · I queue ${pd} for this card` : ""}`,
+    z_exact: "drawn to scale (the small charts on the card give every slice at least 30° so tiny ones stay visible)", z_pct: "share", z_types: "this partition has several GPU models: one ring each",
+    z_pend_any: n => `${n} of my queued jobs don't ask for a GPU model (they take whichever frees up)`,
     c_pie_tip: (p, lab, v, tot, unit) => `${p}: ${lab} ${v} / ${tot} ${unit}`,
     n_held: n => `${n} held`, n_never: n => `${n} won't start`, n_dep: n => `${n} on deps`,
     held_tip: "Held (JobHeldUser / BadConstraints ...): release it yourself and it can run; not counted as queueing",
@@ -818,6 +970,7 @@ function applyStatic(){
   document.querySelectorAll("[data-i18n]").forEach(el => el.textContent = t(el.dataset.i18n));
   document.querySelectorAll("[data-i18n-html]").forEach(el => el.innerHTML = t(el.dataset.i18nHtml));
   document.querySelectorAll("[data-i18n-ph]").forEach(el => el.placeholder = t(el.dataset.i18nPh));
+  document.querySelectorAll("[data-i18n-title]").forEach(el => el.title = t(el.dataset.i18nTitle));
   document.getElementById("langBtn").textContent = lang === "zh" ? "English" : "中文";
   document.getElementById("refreshBtn").textContent = t("refresh");
 }
@@ -837,7 +990,13 @@ const PEND = new Set(["PENDING","SUSPENDED","REQUEUED","REQUEUE_HOLD","RESV_DEL_
 const BAD = new Set(["FAILED","CANCELLED","TIMEOUT","NODE_FAIL","OUT_OF_MEMORY","PREEMPTED","BOOT_FAIL","DEADLINE"]);
 const LIGHT_TEXT = new Set(["NEVER","COMPLETED","FAILED","TIMEOUT","NODE_FAIL","OUT_OF_MEMORY","PREEMPTED","BOOT_FAIL","DEADLINE","SUSPENDED"]);
 
-const colorFor = s => STATE_COLOR[s] || "#3498db";
+// 色盲友好（Okabe-Ito）：只换颜色，含义不变（绿 → 蓝绿 = 在跑，红 → 朱红 = 不会开始 / 失败，紫 → 红紫 = 等依赖）
+const STATE_BASE = {...STATE_COLOR}, STATE_CVD = {
+  RUNNING: "#009e73", COMPLETING: "#00845f", CONFIGURING: "#00845f", PENDING: "#f0e442", DEPEND: "#cc79a7", HELD: "#56b4e9",
+  NEVER: "#d55e00", FAILED: "#d55e00", SUSPENDED: "#cc79a7", REQUEUED: "#e69f00", REQUEUE_HOLD: "#e69f00", CANCELLED: "#e69f00",
+  TIMEOUT: "#a64a00", NODE_FAIL: "#a64a00", OUT_OF_MEMORY: "#a64a00", PREEMPTED: "#a64a00", BOOT_FAIL: "#a64a00", DEADLINE: "#a64a00",
+};
+const colorFor = s => STATE_COLOR[s] || (document.documentElement.dataset.cvd ? "#0072b2" : "#3498db");
 // 集群的调度系统支持哪些功能（后端 schedulers/ 里声明；旧缓存里没有就当全都有）
 const hasF = (c, f) => !c.features || c.features.includes(f);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -986,13 +1145,15 @@ function showTip(el, x, y){
 let tipByTouch = false;
 document.addEventListener("mousemove", e => {
   if (tipByTouch) return;  // 手机点了以后浏览器会补一个 mousemove，别马上又藏掉
-  showTip(e.target.closest ? e.target.closest(".viz [data-tip]") : null, e.clientX, e.clientY);
+  const el = e.target.closest ? e.target.closest(".viz [data-tip]") : null;
+  showTip(el && !el.closest(".pie-ring") ? el : null, e.clientX, e.clientY);  // 饼图上用放大图，不再弹小提示
 });
 // 手机没有悬停：点一下饼图扇区 / 排位条就显示说明，点别处关掉
 document.addEventListener("touchstart", e => {
-  const el = e.target.closest ? e.target.closest(".viz [data-tip]") : null;
+  let el = e.target.closest ? e.target.closest(".viz [data-tip]") : null;
+  if (el && el.closest(".pie-ring")) el = null;  // 点饼图 = 放大（下面的 pieZoom）
   const p = e.touches[0];
-  tipByTouch = !!el;
+  tipByTouch = !!el || !!(e.target.closest && e.target.closest(".pie-ring"));
   showTip(el, p.clientX, p.clientY);
 }, {passive: true});
 document.addEventListener("scroll", () => { if (tipByTouch){ tipByTouch = false; showTip(null); } }, {passive: true});
@@ -1008,6 +1169,54 @@ async function loadTrends(){
   renderModel(); renderHistory();
 }
 
+// GPU 型号：job 的 tres（gpu:ampere_a100:1）里拿；ampere_a100 -> A100
+const gpuType = j => { const m = /gpu[:=]([a-z][\w.-]*)[:=]\d+/i.exec(j.tres || j.gres || ""); return m ? m[1].toLowerCase() : null; };
+const shortGpu = ty => ty === "gpu" ? "GPU" : ty.split("_").pop().toUpperCase();
+// 饼图放大（鼠标放上去 / 手机点一下）：按真实比例画大圈 + 每块的数字
+const pieZoom = {};
+const zoomEl = document.getElementById("pieZoom");
+function showZoom(key, rect, pinned){
+  const z = pieZoom[key];
+  if (!z){ zoomEl.style.display = "none"; return; }
+  const row = (col, lab, v, tot, cls) => v ? `<tr><td><span class="dot${cls ? " " + cls : ""}" style="--c:${col}"></span></td><td>${esc(lab)}</td>`
+    + `<td class="n"><b>${v}</b></td><td class="n muted">${tot ? (100 * v / tot).toFixed(v / tot < 0.01 ? 1 : 0) : 0}%</td></tr>` : "";
+  const body = z.rings.map(r => {
+    const n = r.n, m = Math.min(r.mine, n.alloc), gold = Math.min(n.idle, r.free), others = Math.max(n.alloc - r.mine, 0);
+    const tbl = `<table>${row("var(--ok)", t("c_mine_use"), m, n.total)}${row("var(--gold)", t("c_free_use"), gold, n.total)}`
+      + `${row("var(--c-idle)", t("c_blocked"), n.idle - gold, n.total)}${row("var(--c1)", t("c_others_use"), others, n.total)}`
+      + `${row("var(--bad)", t("c_down"), n.other || 0, n.total)}</table>`;
+    return `<div class="zr">${z.donut(r.name, n, z.unit, r.mine, r.free, z.hcol, {R: 62, SW: 20, exact: true, sub: r.short || t("c_used_pct")})}`
+      + `<div>${r.label ? `<b>${esc(r.label)}</b> ` : ""}<span class="muted">${n.total} ${esc(z.unit)}</span>${tbl}</div></div>`;
+  }).join("");
+  zoomEl.innerHTML = `<h4>${esc(z.title)}</h4>${body}`
+    + (z.rings.length > 1 ? `<div class="note2">${esc(t("z_types"))}${z.pendAny ? " · " + esc(t("z_pend_any", z.pendAny)) : ""}</div>` : "")
+    + `<div class="note2">${esc(t("z_exact"))}</div>`;
+  zoomEl.classList.toggle("pinned", !!pinned);
+  zoomEl.style.display = "block";
+  const w = zoomEl.offsetWidth, h = zoomEl.offsetHeight;
+  let x = rect.right + 12;
+  if (x + w > innerWidth - 8) x = rect.left - w - 12;
+  if (x < 8) x = Math.max(8, (innerWidth - w) / 2);
+  zoomEl.style.left = x + "px";
+  zoomEl.style.top = Math.max(8, Math.min(rect.top - 20, innerHeight - h - 8)) + "px";
+}
+let zoomKey = null;
+document.addEventListener("mouseover", e => {
+  if (tipByTouch) return;
+  const r = e.target.closest ? e.target.closest(".pie-ring") : null;
+  const k = r ? r.dataset.zoom : null;
+  if (k === zoomKey) return;
+  zoomKey = k;
+  if (k) showZoom(k, r.getBoundingClientRect(), false); else if (!zoomEl.classList.contains("pinned")) zoomEl.style.display = "none";
+});
+// 手机：点一下饼图放大，点别处关掉
+document.addEventListener("touchstart", e => {
+  const r = e.target.closest ? e.target.closest(".pie-ring") : null;
+  if (r){ zoomKey = r.dataset.zoom; showZoom(zoomKey, r.getBoundingClientRect(), true); }
+  else if (!(e.target.closest && e.target.closest("#pieZoom"))){ zoomKey = null; zoomEl.style.display = "none"; zoomEl.classList.remove("pinned"); }
+}, {passive: true});
+document.addEventListener("scroll", () => { if (zoomEl.style.display === "block" && !zoomEl.classList.contains("pinned")) zoomEl.style.display = "none"; }, {passive: true});
+
 // ---- ⑤ + ② 集群卡片：分区占用 + 排位 ----
 function cardChart(c, ov, rankBy, fsParts, runBy){
   const W = 840, LX = 0, BX = 140, BW = 280, TX = BX + BW + 12;  // 右边文字英文更长，留够地方
@@ -1021,11 +1230,19 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     if (ch.ml && (!a.ml || ch.ml.wait[1] < a.ml.wait[1])) a.ml = ch.ml;
   }
   // 我在跑的 job 在每个分区占了多少 CPU / 节点（饼图里单独一块）
-  const myUse = {};
+  const myUse = {}, myPendType = {};
   for (const j of lastData.jobs || []){
-    if (j.cluster !== c.name || !ACTIVE.has(j.state) || !j.partition) continue;
-    const u = myUse[j.partition] || (myUse[j.partition] = {cpu: 0, node: 0, gpu: 0});
+    if (j.cluster !== c.name || !j.partition) continue;
+    if (!ACTIVE.has(j.state)){
+      // 真正排队的 GPU job 要哪种卡（没写型号的记成 ""）：多种卡的分区每个圈旁边写一下
+      if (dispState(j) === "PENDING" && jobGpus(j) > 0)
+        for (const pn of j.partition.split(",")){ const m = myPendType[pn] || (myPendType[pn] = {}); const ty = gpuType(j) || ""; m[ty] = (m[ty] || 0) + jobCnt(j); }
+      continue;
+    }
+    const u = myUse[j.partition] || (myUse[j.partition] = {cpu: 0, node: 0, gpu: 0, gt: {}});
     u.cpu += jobRes(j, "cpu"); u.node += jobRes(j, "node"); u.gpu += jobRes(j, "gpu");
+    const ty = gpuType(j);
+    if (ty) u.gt[ty] = (u.gt[ty] || 0) + jobRes(j, "gpu");
   }
   const names = Object.keys(parts);
   // 扇区角度：有的块至少占 min°（1000 个节点里只占 1 个也看得见），其余按实际比例分（实际数字在文字和提示里）
@@ -1045,14 +1262,16 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     for (const i of fixed) out[i] = Math.min(min, 360 / idx.length);
     return out;
   };
-  const R = 30, SW = 11, SZ = 2 * (R + SW / 2) + 4, CC = 2 * Math.PI * R;
+  const R0 = 30, SW0 = 11, R = R0, SW = SW0, SZ = 2 * (R + SW / 2) + 4;
   // free = 我现在交还能用上的（个人额度 − 我在跑的）：空闲里这一段金色闪烁，剩下的灰色 = 交了也用不上
-  const donut = (name, n, unit, mine, free, pctColor) => {
+  const donut = (name, n, unit, mine, free, pctColor, o = {}) => {
+    // o.R / o.SW：圈的大小；o.exact：按真实比例（放大图用）；o.sub：百分比下面的小字（默认"在用"，多种卡时写型号）
+    const R = o.R || R0, SW = o.SW || SW0, SZ = 2 * (R + SW / 2) + 4, CC = 2 * Math.PI * R, fs = R / 30;
     const others = Math.max(n.alloc - mine, 0), m = Math.min(mine, n.alloc), gold = Math.min(n.idle, free);
     // 从 12 点顺时针：我在跑的（绿）→ 空闲（一整段：灰色底上从头填金色 = 我还能用上的，剩下灰色 = 超出额度）
     // → 别人在用（蓝）→ 宕机 / drain（红）。金色和灰色在角度分配时各算一块，画的时候连成一段
     const vals = [m, gold, n.idle - gold, others, n.other || 0];
-    const deg = minAngles(vals, 30);  // 每块（有的话）至少 30°，其余按实际比例
+    const deg = minAngles(vals, o.exact ? 0 : 30);  // 卡片上每块（有的话）至少 30°，其余按实际比例；放大图按真实比例
     const gap = vals.filter(v => v > 0).length > 1 ? 2 : 0, cxy = SZ / 2;
     const L_ = d => d / 360 * CC;
     const arc = (len, off, col, tipS, cls) => `<circle${cls ? ` class="${cls}"` : ""} cx="${cxy}" cy="${cxy}" r="${R}" fill="none" stroke="${col}" stroke-width="${SW}"`
@@ -1071,8 +1290,8 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     if (deg[4]){ arcs += arc(L_(deg[4]) - gap, off, "var(--bad)", t("c_pie_tip", name, t("c_down"), n.other, n.total, unit)); off += L_(deg[4]); }
     const pct = n.total ? Math.round(n.alloc / n.total * 100) : 0;
     return svg(SZ, SZ, arcs
-      + `<text x="${cxy}" y="${cxy + 3}" text-anchor="middle" style="fill:${pctColor || "var(--text)"};font-size:15px;font-weight:600">${pct}%</text>`
-      + `<text x="${cxy}" y="${cxy + 15}" text-anchor="middle" style="font-size:10px">${esc(t("c_used_pct"))}</text>`);
+      + `<text x="${cxy}" y="${cxy + 3 * fs}" text-anchor="middle" style="fill:${pctColor || "var(--text)"};font-size:${Math.max(15 * fs, 11)}px;font-weight:600">${pct}%</text>`
+      + `<text x="${cxy}" y="${cxy + 3 * fs + Math.max(12 * fs, 10)}" text-anchor="middle" style="font-size:${Math.min(Math.max(10 * fs, 9), 13)}px">${esc(o.sub || t("c_used_pct"))}</text>`);
   };
   // 显示还是收进"更多"：config 里 show_partitions / fold_partitions 写了就按写的（网页上拖动会写进去），
   // 否则交过 job（现在的 + waitlog 历史）的显示，从来没交过的收起来；一个都没交过的集群全部显示
@@ -1108,11 +1327,26 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       hrLine = `<div>${t("hr_line", h.unlimited ? esc(t("hr_mine_part")) : "", `<span class="big n-r">${h.run}</span>`, `<span class="big ${h.wait ? "n-pd" : ""}">${h.wait}</span>`)}`
         + (h.unlimited ? ` ${esc(unitLabel)}` : ` <span class="${h.gold ? "gold" : ""}">${(h.run + h.wait < h.lim ? t("hr_lt", `<span class="big${h.gold ? " gold" : ""}">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))) : t("hr_ge", `<span class="big">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))))}</span>`) + `</div>`;
     }
+    const zkey = c.name + "|" + name;
     if (n){
       anyPie = true;
-      const mine = mu[unit];
-      pie = donut(name, n, unitLabel, mine, h ? h.free : 0, hcol);
-      useLine = `<div class="sm">${esc(t("c_use_line", Math.min(mine, n.alloc), n.alloc, n.total, unitLabel))}${n.other ? ` · <span class="n-never">${esc(t("c_down"))} ${n.other}</span>` : ""}</div>`;
+      const mine = mu[unit], types = unit === "gpu" && n.by_type ? Object.keys(n.by_type).sort((x, y) => n.by_type[y].total - n.by_type[x].total) : [];
+      const pt = myPendType[name] || {};
+      if (types.length >= 2){
+        // 一个分区里有几种卡（Sulis gpulowpri = A100 + L40）：每种卡一个小圈，比合在一起好懂；额度是 QoS 的，几种卡共用
+        const rings = types.map(ty => ({label: shortGpu(ty), n: n.by_type[ty], mine: (mu.gt || {})[ty] || 0, pend: pt[ty] || 0}));
+        pie = rings.map(r => donut(`${name} · ${r.label}`, r.n, unitLabel, r.mine, h ? h.free : 0, hcol, {R: 21, SW: 8, sub: r.label})).join("");
+        useLine = rings.map(r => `<div class="sm">${esc(t("c_type_line", r.label, Math.min(r.mine, r.n.alloc), r.n.alloc, r.n.total, r.pend))}`
+          + `${r.n.other ? ` · <span class="n-never">${esc(t("c_down"))} ${r.n.other}</span>` : ""}</div>`).join("");
+        pieZoom[zkey] = {title: `${c.name} · ${name}`, unit: unitLabel, hcol, pendAny: pt[""] || 0,
+                         rings: rings.map(r => ({label: r.label, short: r.label, name: `${name} · ${r.label}`, n: r.n, mine: r.mine, free: h ? h.free : 0}))};
+      } else {
+        pie = donut(name, n, unitLabel, mine, h ? h.free : 0, hcol);
+        useLine = `<div class="sm">${esc(t("c_use_line", Math.min(mine, n.alloc), n.alloc, n.total, unitLabel))}${n.other ? ` · <span class="n-never">${esc(t("c_down"))} ${n.other}</span>` : ""}</div>`;
+        pieZoom[zkey] = {title: `${c.name} · ${name}`, unit: unitLabel, hcol, rings: [{label: "", name, n, mine, free: h ? h.free : 0}]};
+      }
+      pie = `<span class="pie-ring" data-zoom="${esc(zkey)}">${pie}</span>`;
+      pieZoom[zkey].donut = donut;
     } else {
       pie = svg(SZ, SZ, `<circle cx="${SZ / 2}" cy="${SZ / 2}" r="${R}" fill="none" stroke="var(--c-idle)" stroke-width="${SW}" stroke-dasharray="4 3"`
         + `${tip(t("c_no_nodes"))}/>`);
@@ -1206,10 +1440,13 @@ function renderGantt(groups){
     const nHeldT = sumT(r.pend.filter(j => j.held)), nNeverT = sumT(r.pend.filter(j => j.never_run && !j.held));
     const cnts = [[nRunT, "R", "--ok"], [nPendT, "PD", "--warn"], [nHeldT, "H", "--held"], [nNeverT, "NR", "--bad"]].filter(c => c[0]);
     const cntLen = cnts.map(([n, k]) => k + n).join(" ").length;
-    const label = `${g.cluster} · ${g.name}`, maxCh = Math.max(Math.floor((LW - 10 - cntLen * 6.2) / 6.6), 4);
+    const hl = healthOf(g.jobs), hx = hl && hl.lvl ? 16 : 0;  // 插件的状态图标（✓ ! ✗）放在名字前面
+    const label = `${g.cluster} · ${g.name}`, maxCh = Math.max(Math.floor((LW - 10 - hx - cntLen * 6.2) / 6.6), 4);
     const cntTxt = cnts.map(([n, k, v]) => `<tspan style="fill:var(${v})">${k}${n}</tspan>`).join(" ");
     b += `<g class="row" data-jump="${esc(jobKey(rep))}"><rect class="hl" x="0" y="${y}" width="${W}" height="${h}" fill="transparent"/>`
-      + `<text class="lab" x="4" y="${y + 14}"${tip(`${label}  ×${g.nTasks}\n${cnt}\n${t("g_click")}`)}>${esc(label.length > maxCh ? label.slice(0, maxCh - 1) + "…" : label)}</text>`
+      + (hx ? `<g${tip(hl.tip)}><circle cx="11" cy="${y + 10}" r="6.5" style="${hl.lvl === "done" ? "fill:none;stroke:var(--muted)" : `fill:${H_COLOR[hl.lvl]}`}"/>`
+        + `<text x="11" y="${y + 13.5}" text-anchor="middle" style="font-size:9px;font-weight:700;fill:${hl.lvl === "done" ? "var(--muted)" : "#fff"}">${H_ICON[hl.lvl]}</text></g>` : "")
+      + `<text class="lab" x="${4 + hx}" y="${y + 14}"${tip(`${label}  ×${g.nTasks}\n${cnt}\n${t("g_click")}`)}>${esc(label.length > maxCh ? label.slice(0, maxCh - 1) + "…" : label)}</text>`
       + `<text x="${LW - 6}" y="${y + 14}" text-anchor="end" style="font-size:11px">${cntTxt}</text>`;
     const run = [...r.run].sort((p, q) => (tms(p.start) || now) - (tms(q.start) || now));
     run.slice(0, nRun).forEach((j, k) => {
@@ -1273,7 +1510,7 @@ function calibChart(){
         + `<text x="${x(v0)}" y="${H - B + 13}" text-anchor="middle">${lab}</text><text x="${L - 4}" y="${y(v0) + 4}" text-anchor="end">${lab}</text>`;
     }
     // 2 倍以内的带子 + 对角线
-    b += `<path d="M${x(lo)},${y(lo * 2)} L${x(hi / 2)},${y(hi)} L${x(hi)},${y(hi)} L${x(hi)},${y(hi / 2)} L${x(lo * 2)},${y(lo)} L${x(lo)},${y(lo)} Z" fill="#ffffff" opacity="0.05"/>`
+    b += `<path d="M${x(lo)},${y(lo * 2)} L${x(hi / 2)},${y(hi)} L${x(hi)},${y(hi)} L${x(hi)},${y(hi / 2)} L${x(lo * 2)},${y(lo)} L${x(lo)},${y(lo)} Z" fill="var(--text)" opacity="0.05"/>`
       + `<line x1="${x(lo)}" y1="${y(lo)}" x2="${x(hi)}" y2="${y(hi)}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
     // 按 job 数 + 按批数（一批一份）各算一次"2 倍以内"
     let ok = 0;
@@ -1463,11 +1700,40 @@ function jobTip(j){
   ].filter(Boolean).join("\n");
 }
 
+// 作业状态前的图标：插件（job_type + 各程序的检查）对这个 job 目录的结论。最差的那个：✗ 红 > ! 黄 > ✓ 绿 > 灰 ✓ 结束
+const H_RANK = {error: 3, warn: 2, ok: 1, done: 0}, H_ICON = {error: "✗", warn: "!", ok: "✓", done: "✓"},
+      H_COLOR = {error: "var(--h-err)", warn: "var(--h-warn)", ok: "var(--h-ok)", done: ""};
+function healthOf(jobs){
+  const all = (lastData && lastData.inspect) || {};
+  let lvl = null, at = "";
+  const types = new Set(), notes = [];
+  for (const j of jobs){
+    const ins = all[jobKey(j)], h = ins && ins.health;
+    if (!h) continue;
+    (h.types || []).forEach(x => types.add(x));
+    (h.notes || []).forEach(x => { if (!notes.includes(x)) notes.push(x); });
+    if (h.level && (lvl === null || H_RANK[h.level] > H_RANK[lvl])) lvl = h.level;
+    at = ins.auto_at || ins.at || at;
+  }
+  if (!lvl && !types.size) return null;
+  const ty = [...types].join(" ");
+  const tip = [lvl ? t("h_" + lvl) : "", ty ? `${t("h_types")}: ${ty}` : "", ...notes.slice(0, 6).map(x => "• " + x),
+               at ? `${t("h_at")}: ${localTime(at)}` : ""].filter(Boolean).join("\n");
+  return {lvl, ty, tip};
+}
+function healthIcon(jobs){
+  const h = healthOf(jobs);
+  if (!h) return "";
+  const {lvl, ty, tip} = h;
+  return (lvl ? `<span class="hi ${lvl}" style="--c:${H_COLOR[lvl]}" title="${esc(tip)}">${H_ICON[lvl]}</span>` : "")
+    + (ty ? `<span class="htype" title="${esc(tip)}">${esc(ty)}</span>` : "");
+}
+
 function jobCells(j, nameHtml){
   return `<td class="name" title="${esc(jobTip(j))}">${nameHtml}</td>
     <td>${esc(j.cluster)}</td>
     <td class="jid" data-copy="${esc(j.id)}" title="${t("click_copy")}">${esc(j.id)}${taskTag(j)}</td>
-    <td>${stBadge(dispState(j))}</td>
+    <td>${healthIcon([j])}${stBadge(dispState(j))}</td>
     <td>${esc(j.qos || "-")}</td>
     <td class="part" title="${esc(j.partition)}">${esc(j.partition || "-")}</td>
     <td class="where" title="${esc(j.nodelist || j.reason)}">${whereCell(j)}</td>
@@ -1490,7 +1756,7 @@ function groupRow(g){
     <td class="name" title="${esc(g.name)}  (${t("n_jobs", g.nTasks)})">${esc(g.name)}<span class="count">×${g.nTasks}</span></td>
     <td>${esc(g.cluster)}</td>
     <td class="jid" data-copy="${esc(j.id)}" title="${t("click_copy")}">${esc(j.id)}${taskTag(j)}</td>
-    <td>${stBadge(dispState(j))}<span class="cnts">${countPills(g)}</span></td>
+    <td>${healthIcon(g.jobs)}${stBadge(dispState(j))}<span class="cnts">${countPills(g)}</span></td>
     <td>${esc(g.qosList.join(", ") || "-")}</td>
     <td class="part" title="${esc(j.partition)}">${esc(j.partition || "-")}</td>
     <td class="where" title="${esc(j.nodelist || j.reason)}">${where}</td>
@@ -1518,6 +1784,26 @@ function fileSummary(f){
 }
 
 // OUTCAR 里最后一个电子步（LOOP:）/ 离子步（LOOP+:）的 cpu time 和 real time
+// 数字列表画成一条小折线（最后一个值标在后面），悬停看全部数
+function sparkline(v){
+  const w = 90, h = 18, lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
+  const pts = v.map((x, i) => `${(i / Math.max(v.length - 1, 1) * (w - 4) + 2).toFixed(1)},${(h - 2 - (x - lo) / span * (h - 4)).toFixed(1)}`).join(" ");
+  const fmt = x => +x.toPrecision(6);
+  return `<span class="spark" title="${esc(v.map(fmt).join(", "))}"><svg width="${w}" height="${h}"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.5"/>`
+    + `<circle cx="${pts.split(" ").pop().split(",")[0]}" cy="${pts.split(" ").pop().split(",")[1]}" r="2" fill="var(--accent)"/></svg> <b>${esc(fmt(v[v.length - 1]))}</b></span>`;
+}
+// 插件（plugins/）的结果：每个插件一行摘要 + 它报的问题
+function pluginSummary(pl){
+  if (!pl || !Object.keys(pl).length) return "";
+  const lv = {error: "bad-tag", warn: "warn-tag", info: "muted"};
+  return Object.entries(pl).map(([name, r]) => {
+    const summ = Object.entries(r.summary || {}).filter(([, v]) => v !== null && v !== "" && v !== undefined && !(Array.isArray(v) && !v.length))
+      .map(([k, v]) => Array.isArray(v) ? `${esc(k)} ${sparkline(v)}` : `${esc(k)}=<b>${esc(typeof v === "number" ? +v.toPrecision(8) : v)}</b>`).join(" · ");
+    const finds = (r.findings || []).map(f => `<div class="pl-f"><span class="${lv[f.level] || "muted"}">${esc(f.level)}</span> ${esc(f.message)}`
+      + (f.action ? ` <span class="muted">→ ${esc(f.action)}</span>` : "") + `</div>`).join("");
+    return `<div class="pl"><span class="pl-n" title="${esc(r.description || "")}">⚙ ${esc(name)}</span> ${summ || `<span class="muted">${t("pl_no_summary")}</span>`}${finds}</div>`;
+  }).join("");
+}
 function loopSummary(lp){
   if (!lp || !lp.elec) return "";
   const e = lp.elec, i = lp.ionic;
@@ -1545,7 +1831,8 @@ function detailRow(j){
     if (!ins.exists){
       body = `${path} <span class="bad-tag">${t("no_dir")}</span> ${reload}`;
     } else {
-      const files = (ins.files.length ? ins.files.map(fileSummary).join("") : `<span class="muted">${t("no_files")}</span>`) + loopSummary(ins.loop);
+      const files = (ins.files.length ? ins.files.map(fileSummary).join("") : `<span class="muted">${t("no_files")}</span>`) + loopSummary(ins.loop)
+        + pluginSummary(ins.plugins);
       const open = detailOpen.has(k);
       const manyFiles = ins.count > ((lastData.settings || {}).dir_files_warn || Infinity);
       body = `${path}${sizeHtml}<span class="${manyFiles ? "size big" : "muted"}">${t("n_files", ins.count ?? "?")}</span>${shared}${files}
@@ -1700,7 +1987,9 @@ const HR_TXT = {gold: "gold", full: "h-orange", red: "h-bad", purple: "h-purple"
 // 额度满了时的颜色按"跑完要几天"在对数刻度上连续变：≤ 1 天橙 → 3 天红 → ≥ 10 天紫（3 / 10 跟着 config 的阈值）
 function drainColor(h){
   const st = (lastData && lastData.settings) || {}, warn = st.drain_warn_days ?? 3, bad = st.drain_bad_days ?? 10;
-  const stops = [[1, [230, 126, 34]], [warn, [231, 76, 60]], [bad, [142, 68, 173]]];
+  const cvd = !!document.documentElement.dataset.cvd, light = document.documentElement.dataset.theme === "light";
+  const stops = cvd ? [[1, [230, 159, 0]], [warn, [213, 94, 0]], [bad, [204, 121, 167]]]
+                    : [[1, [230, 126, 34]], [warn, [231, 76, 60]], [bad, [142, 68, 173]]];
   const d = Math.max((h.drainH || 0) / 24, 1e-3), x = Math.log(d);
   let c = stops[stops.length - 1][1];
   if (x <= Math.log(stops[0][0])) c = stops[0][1];
@@ -1712,7 +2001,9 @@ function drainColor(h){
     }
   }
   const lum = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
-  return {bg: `rgb(${c.join(",")})`, fg: lum > 0.55 ? "#1a1000" : "#fff", text: `rgb(${c.map(v => Math.round(v + (255 - v) * 0.25)).join(",")})`};
+  // 文字用的颜色：深色底上调亮一点，浅色底上调暗一点
+  const text = c.map(v => Math.round(light ? v * 0.78 : v + (255 - v) * 0.25));
+  return {bg: `rgb(${c.join(",")})`, fg: lum > 0.55 ? "#1a1000" : "#fff", text: `rgb(${text.join(",")})`};
 }
 // QoS 标签 / 备注 / 名字的样式：金色用 class；满了用上面的渐变色（inline style）
 const hrTagAttr = h => hrLevel(h) === "gold" ? `class="gold-tag"` : (c => `class="full-tag" style="background:${c.bg};border-color:${c.bg};color:${c.fg};font-weight:600"`)(drainColor(h));
@@ -1753,7 +2044,7 @@ function renderOverview(){
 function overviewCard(c){
   const dot = `<span class="dot" style="--c:${c.ok ? "var(--ok)" : c.need_input ? "var(--warn)" : "var(--bad)"}"></span>`;
   const authTag = c.need_input ? `<span class="tag auth">${t("need_2fa")}</span>` : "";
-  if (c.never) return `<div class="card"><div class="card-h"><span class="dot" style="--c:#4a5063"></span>${esc(c.name)}</div><div class="card-err" style="color:var(--muted)">${t("never_fetched")}</div></div>`;
+  if (c.never) return `<div class="card"><div class="card-h"><span class="dot" style="--c:var(--zero)"></span>${esc(c.name)}</div><div class="card-err" style="color:var(--muted)">${t("never_fetched")}</div></div>`;
   const errHtml = c.ok ? "" : `<div class="card-err">${esc(tr(c.error) || "error")}</div>`
     + (c.stale_since ? `<div class="stale-note">${t("stale_note", localTime(c.stale_since))}</div>` : "")
     // ssh 失败记录：连续失败时写在旧数据提示下面；成功了但 24 小时内失败过的也提一句
@@ -1981,6 +2272,8 @@ function renderAlerts(){
   const limitFiles = (lastData.settings || {}).dir_files_warn || 50;
   const item = a => a.type === "never_run"
     ? `<div class="ai">${a.held ? `<span class="k held">${t("al_held")}</span>` : `<span class="k big">${t("al_never_run")}</span>`}<b>${esc(a.cluster)}</b> ${esc(a.reason)}${NEVER_TIP[a.reason] ? ` <span class="muted">${t(NEVER_TIP[a.reason])}</span>` : ""}: ${jobLinks(a)}${a.stale ? ` <span class="muted">${t("al_stale")}</span>` : ""}${a.release ? ` <span class="muted">${t("al_release")}</span><span class="cmd" data-copy="${esc(a.release)}" data-copy-kind="cmd" title="${esc(t("al_release_tip"))}">${esc(a.release)}</span>` : ""}</div>`
+    : a.type === "plugin"
+    ? `<div class="ai"><span class="k${a.level === "error" ? " big" : ""}">⚙ ${esc(a.plugin)}</span><b>${esc(a.cluster)}</b> ${esc(a.message)}${a.action ? ` <span class="muted">→ ${esc(a.action)}</span>` : ""}: ${jobLinks(a)} ${path(a)}</div>`
     : a.type === "near_timeout"
     ? `<div class="ai"><span class="k big">${t("al_near_timeout")}</span><b>${esc(a.cluster)}</b> ${t("al_near_timeout_msg")}: ${a.detail.slice(0, 8).map(x => `<a data-jump="${esc(a.cluster + ":" + x.id)}">#${esc(x.id)}</a> <span class="muted">${esc(t("min_left", x.left_min))}</span>`).join(" ")}${a.detail.length > 8 ? t("and_n", a.detail.length) : ""}${a.stale ? ` <span class="muted">${t("al_stale")}</span>` : ""}</div>`
     : a.type === "slow_loop"
@@ -2446,6 +2739,84 @@ ovEl.addEventListener("click", e => {
   e.stopPropagation();
   movePie(b.dataset.pieMove, b.dataset.to);
 }, true);
+// ---- 插件中心（顶栏按钮打开的右侧面板，像 VS Code 的扩展列表）：按类别分组，开关、设置项（写进 config.yaml） ----
+let plOpen = false, plData = null;
+async function loadPlugins(){
+  try{ plData = await (await fetch("api/plugins")).json(); }catch(e){ plData = {plugins: [], errors: [{source: "api/plugins", error: String(e)}]}; }
+  renderPlugins();
+}
+function renderPlugins(){
+  const panel = document.getElementById("plPanel"), wrap = document.getElementById("plWrap");
+  panel.classList.toggle("open", plOpen);
+  panel.setAttribute("aria-hidden", plOpen ? "false" : "true");
+  if (!plOpen) return;
+  if (!plData){ wrap.innerHTML = `<div class="empty">…</div>`; loadPlugins(); return; }
+  const pills = xs => xs.map(x => `<code>${esc(x)}</code>`).join(" ");
+  const card = p => {
+    const remote = [...p.requires.remote_python.map(x => "python:" + x), ...p.requires.remote_commands.map(x => "command:" + x)];
+    const checked = Object.entries(p.remote_missing || {});
+    const remoteState = !remote.length ? "" : !checked.length ? `<span class="muted">${esc(t("pl_not_checked"))}</span>`
+      : checked.map(([c, m]) => m.length ? `<span class="miss">${esc(t("pl_missing_on", c))}${esc(m.join(", "))}</span>` : `<span class="n-r">${esc(t("pl_ok_on", c))}</span>`).join(" · ");
+    const hint = p.install_hint && p.install_hint.remote ? ` <span class="muted">→ <code>${esc(p.install_hint.remote)}</code></span>` : "";
+    // 设置项：按 MANIFEST settings 里的类型给输入框
+    const sets = Object.entries(p.settings || {}).map(([k, v]) => {
+      const cur = (p.values || {})[k], id = `pls-${p.name}-${k}`;
+      const inp = v.type === "boolean"
+        ? `<input type="checkbox" id="${esc(id)}" data-pl-set="${esc(p.name)}" data-key="${esc(k)}" data-type="boolean" ${cur ? "checked" : ""}>`
+        : `<input type="${v.type === "number" ? "number" : "text"}" step="any" id="${esc(id)}" data-pl-set="${esc(p.name)}" data-key="${esc(k)}" data-type="${esc(v.type || "string")}" value="${esc(cur ?? "")}" placeholder="${esc(v.default ?? "")}">`;
+      return `<label for="${esc(id)}">${esc(k)}</label>${inp}${v.description ? `<span class="d">${esc(v.description)}${cur !== v.default ? ` · default ${esc(JSON.stringify(v.default))}` : ""}</span>` : ""}`;
+    }).join("");
+    const kind = p.kind === "builtin" ? t("pl_builtin") : p.kind === "jobs" ? t("pl_kind_jobs") : t("pl_kind_folder");
+    const why = p.enabled && p.why_off ? t("pl_why", p.why_off) : "";
+    const meta = [p.depends && p.depends.length ? `${esc(t("pl_depends"))}: ${pills(p.depends)}` : "",
+                  p.applies && p.applies.length ? `${esc(t("pl_applies"))}: ${pills(p.applies)}` : "",
+                  p.exports ? esc(t("pl_exports")) : "", p.auto && p.kind === "folder" ? esc(t("pl_auto")) : ""].filter(Boolean).join(" · ");
+    return `<div class="plc${p.enabled && !p.why_off ? "" : " off"}"><div class="plc-h"><b>${esc(p.displayName)}</b><span class="tag-b">${esc(kind)}</span>`
+      + `<span class="muted">${esc(p.name)}${p.version ? " v" + esc(p.version) : ""}</span>`
+      + `<label><input type="checkbox" data-pl-toggle="${esc(p.name)}" ${p.enabled ? "checked" : ""}> ${esc(t("pl_enabled"))}</label></div>`
+      + (why ? `<div class="why">${esc(why)}</div>` : "")
+      + `<div>${esc(p.description)}</div>`
+      + (meta ? `<div class="req muted">${meta}</div>` : "")
+      + (p.kind === "folder" && !(p.applies || []).length && (p.markers || []).length && !p.markers.includes("*") ? `<div class="req muted">${esc(t("pl_markers"))}: ${pills(p.markers)}</div>` : "")
+      + (p.requires.local.length ? `<div class="req">${esc(t("pl_local"))}: ${pills(p.requires.local)}${p.missing_local.length ? ` <span class="miss">${esc(t("pl_missing_local"))}${esc(p.missing_local.join(", "))}</span> → <code>pip install ${esc(p.missing_local.join(" "))}</code>` : ""}</div>` : "")
+      + (remote.length ? `<div class="req">${esc(t("pl_remote"))}: ${pills(remote)} ${remoteState}${hint}</div>` : "")
+      + (sets ? `<div class="sets">${sets}</div>` : "") + `</div>`;
+  };
+  const cats = ["general", "vasp", "lammps", "codes", "fem", "slurm"], names = t("pl_cat");
+  const groups = {}, q = (document.getElementById("plSearch").value || "").trim().toLowerCase();
+  const hay = p => [p.name, p.displayName, p.description, p.category, names[p.category] || "", ...(p.tags || []), ...(p.applies || [])].join(" ").toLowerCase();
+  const shown = plData.plugins.filter(p => !q || q.split(/\s+/).every(w => hay(p).includes(w)));
+  for (const p of shown) (groups[cats.includes(p.category) ? p.category : p.category || "other"] ||= []).push(p);
+  const order = [...cats, ...Object.keys(groups).filter(c => !cats.includes(c)).sort()];
+  const body = order.filter(c => groups[c]).map(c => `<div class="pl-cat">${esc(names[c] || c)}</div>` + groups[c].map(card).join("")).join("")
+    || `<div class="empty">${esc(t(q ? "pl_nomatch" : "pl_none"))}</div>`;
+  const errs = (plData.errors || []).map(e => `<div class="plc"><span class="miss">${esc(t("pl_load_err"))}</span> ${esc(e.source)}: ${esc(e.error)}</div>`).join("");
+  const qOn = document.body.classList.contains("q-pl") ? " show" : "";
+  wrap.innerHTML = `<div class="muted hint${qOn}" data-q="pl" style="font-size:11px;margin-top:8px">${esc(t("pl_set_hint"))}</div>` + body + errs
+    + `<div class="muted" style="font-size:11px;margin:10px 0">${esc(t("pl_where", plData.user_dir || "~/.config/hpcjobs/plugins"))}</div>`;
+}
+document.getElementById("plSearch").addEventListener("input", () => renderPlugins());
+document.getElementById("plBtn").addEventListener("click", () => { plOpen = !plOpen; if (plOpen) plData = null; renderPlugins(); });
+document.getElementById("plClose").addEventListener("click", () => { plOpen = false; renderPlugins(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && plOpen){ plOpen = false; renderPlugins(); } });
+async function plPost(url, body){
+  try{
+    const r = await (await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})).json();
+    if (!r.ok){ toast(t("vis_err", tr(r.error) || "?")); return false; }
+    return true;
+  }catch(err){ toast(t("vis_err", String(err))); return false; }
+}
+document.getElementById("plWrap").addEventListener("change", async e => {
+  const tg = e.target.closest && e.target.closest("[data-pl-toggle]");
+  if (tg){ await plPost("api/plugins/toggle", {name: tg.dataset.plToggle, enabled: tg.checked}); await loadPlugins(); kick(); return; }
+  const st = e.target.closest && e.target.closest("[data-pl-set]");
+  if (st){
+    const raw = st.dataset.type === "boolean" ? st.checked : st.value.trim();
+    const value = raw === "" ? null : st.dataset.type === "number" ? Number(raw) : raw;
+    if (await plPost("api/plugins/settings", {name: st.dataset.plSet, key: st.dataset.key, value})) toast(t("pl_saved"));
+    await loadPlugins(); kick();
+  }
+});
 // 只刷新一个集群
 document.addEventListener("click", async e => {
   const b = e.target.closest ? e.target.closest("[data-refresh]") : null;
@@ -2455,6 +2826,41 @@ document.addEventListener("click", async e => {
   try{ await fetch("api/refresh", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({cluster: b.dataset.refresh})}); }catch(err){}
   kick();
 });
+// ---- 说明文字：点 ? 显示 / 隐藏这个区块的说明 ----
+document.addEventListener("click", e => {
+  const b = e.target.closest ? e.target.closest(".qbtn") : null;
+  if (!b) return;
+  e.stopPropagation();
+  const k = b.dataset.q, on = !document.body.classList.contains("q-" + k);
+  document.body.classList.toggle("q-" + k, on);
+  for (const el of document.querySelectorAll(`.hint[data-q="${k}"]`)) el.classList.toggle("show", on);
+  for (const x of document.querySelectorAll(`.qbtn[data-q="${k}"]`)) x.classList.toggle("on", on);
+}, true);
+// ---- 主题：深色 / 浅色 / 跟随系统 + 色盲友好配色（存在浏览器里，各设备各自选） ----
+let themePref = loadPref("theme", "dark"), cvdPref = !!loadPref("cvd", false);
+const darkMQ = window.matchMedia ? matchMedia("(prefers-color-scheme: light)") : null;
+function applyTheme(rerender){
+  const r = document.documentElement;
+  r.dataset.theme = themePref === "auto" ? (darkMQ && darkMQ.matches ? "light" : "dark") : themePref === "light" ? "light" : "dark";
+  if (cvdPref) r.dataset.cvd = "1"; else delete r.dataset.cvd;
+  Object.keys(STATE_COLOR).forEach(k => delete STATE_COLOR[k]);
+  Object.assign(STATE_COLOR, STATE_BASE, cvdPref ? STATE_CVD : {});
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = r.dataset.theme === "light" ? "#ffffff" : "#161922";
+  for (const x of document.querySelectorAll('#themePop input[name="theme"]')) x.checked = x.value === themePref;
+  document.getElementById("cvdChk").checked = cvdPref;
+  if (rerender && lastData){ render(); renderHistory(); }
+}
+document.getElementById("themeBtn").addEventListener("click", e => { e.stopPropagation(); document.getElementById("themePop").classList.toggle("open"); });
+document.getElementById("themePop").addEventListener("click", e => e.stopPropagation());
+document.addEventListener("click", () => document.getElementById("themePop").classList.remove("open"));
+document.getElementById("themePop").addEventListener("change", e => {
+  if (e.target.name === "theme"){ themePref = e.target.value; savePref("theme", themePref); }
+  if (e.target.id === "cvdChk"){ cvdPref = e.target.checked; savePref("cvd", cvdPref); }
+  applyTheme(true);
+});
+if (darkMQ && darkMQ.addEventListener) darkMQ.addEventListener("change", () => { if (themePref === "auto") applyTheme(true); });
+applyTheme(false);
 document.getElementById("langBtn").addEventListener("click", () => {
   lang = lang === "zh" ? "en" : "zh";
   savePref("lang", lang);
@@ -2531,6 +2937,7 @@ async function tick(){
 }
 function kick(){ clearTimeout(tickTimer); tickTimer = setTimeout(tick, 150); }
 
+renderPlugins();
 // 能装成应用（PWA）：只在 https / localhost 下才注册得上 service worker
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 applyStatic();

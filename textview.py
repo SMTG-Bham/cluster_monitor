@@ -262,6 +262,9 @@ def alerts_text(state):
             lines.append(f"- {'HELD' if a.get('held') else 'NEVER RUN'}  {a['cluster']}  reason {a['reason']}: {jobs}")
             if a.get("release"):
                 lines.append(f"    try releasing (run on {a['cluster']}): {a['release']}")
+        elif t == "plugin":
+            lines.append(f"- PLUGIN {a['plugin']} {a['level'].upper()}  {a['cluster']}  {a['message']}"
+                         + (f"  -> {a['action']}" if a.get("action") else "") + f"  ({jobs})  {a['dir']}")
         elif t == "near_timeout":
             lines.append(f"- NEAR TIME LIMIT  {a['cluster']}  no follow-up queued: " + " ".join(f"{x['id']}({x['left_min']}m left)" for x in a["detail"][:20]))
         elif t == "same_dir":
@@ -527,6 +530,12 @@ def job_text(state, cluster, jid):
             lines.append(f"  OUTCAR LOOP: cpu {loop['elec']['cpu']}s real {loop['elec']['real']}s"
                          + (f"; LOOP+ cpu {loop['ionic']['cpu']}s real {loop['ionic']['real']}s" if loop.get("ionic") else "")
                          + (f"  WARNING {en(loop['warn'])}" if loop.get("warn") else ""))
+        for name, r in (ins.get("plugins") or {}).items():  # 插件（plugins/）的结果
+            summ = ", ".join(f"{k}=" + (" ".join(f"{x:.6g}" for x in v) if isinstance(v, list) else f"{v}")
+                             for k, v in (r.get("summary") or {}).items() if v not in (None, "", []))
+            lines.append(f"  plugin {name}: {summ or '(no summary)'}")
+            for f in r.get("findings") or []:
+                lines.append(f"    {f['level'].upper()} {f['message']}" + (f"  -> {f['action']}" if f.get("action") else ""))
         for e in (ins.get("ls") or [])[:30]:
             lines.append(f"  {e.get('mtime', '')}  {e.get('size', 0):>12}  {e.get('name')}{'/' if e.get('is_dir') else ''}")
         for f in ins.get("files") or []:
@@ -656,6 +665,19 @@ def blueprint(backend):
     def dirs():
         v = view()
         return agent("dirs", *agentview.dirs(v), v)
+
+    @bp.route("/plugins")
+    def plugins():
+        """加载了哪些插件（plugins/README.md）"""
+        v = view()
+        reg, off = backend.plugin_reg, set(backend.config.get("plugins_disabled") or [])  # noqa: F841
+        rows = [[p.name, p.version or None, reg.why_off(p) or "enabled", p.category, p.kind, ",".join(p.depends) or None,
+                 ",".join(p.applies) or None, "yes" if p.auto else "no", ",".join(p.req_remote_py + p.req_remote_cmd) or None,
+                 ";".join(f"{c}:{','.join(m)}" for c, m in p.remote_missing.items() if m) or None, p.description, p.source] for p in reg.all]
+        rows += [["(failed)", None, "load error", None, None, None, None, None, None, None, err, src] for src, err in reg.errors]
+        return agent("plugins", ["name", "version", "status", "category", "kind", "depends", "applies_to", "auto", "requires_remote",
+                                 "missing_on", "description", "source"], rows,
+                     f"loaded={len(reg.all)} enabled={len(reg.enabled())}", v)
 
     @bp.route("/capacity")
     def capacity():

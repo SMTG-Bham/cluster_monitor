@@ -10,7 +10,7 @@ HPC Job Dashboard 交互式安装 / Interactive installer
 只用标准库，任何 python3 都能跑（Windows 上用 python install.py）。生成 config.yaml 时以
 config.example.yaml 为模板（保留注释），集群列表可以从 ~/.ssh/config 里选；可以顺便测试哪些
 Host 上有 Slurm。服务按系统不同：
-- Linux：systemd 服务（需要 sudo，会提示输密码），开机自启、挂了自动重启
+- Linux：systemd 服务，可选用户服务（systemctl --user，不需要 sudo；开 linger 后开机自启）或系统服务（需要 sudo），挂了自动重启
 - macOS：launchd 的 LaunchAgent（~/Library/LaunchAgents，不用 sudo），登录后自启、挂了自动重启
 - Windows：启动文件夹里放一个 .cmd（不用管理员），登录后用 pythonw 在后台跑，没有自动重启
 """
@@ -41,11 +41,12 @@ LOG = os.path.join(APP_DIR, "dashboard.log")  # macOS / Windows 的服务输出�
 SYSTEM = platform.system()  # Linux / Darwin / Windows
 SERVICE = "hpc-dashboard"
 UNIT_PATH = f"/etc/systemd/system/{SERVICE}.service"
+USER_UNIT_PATH = os.path.expanduser(f"~/.config/systemd/user/{SERVICE}.service")  # systemctl --user，不需要 sudo
 LAUNCHD_LABEL = f"local.{SERVICE}"
 PLIST_PATH = os.path.expanduser(f"~/Library/LaunchAgents/{LAUNCHD_LABEL}.plist")
 STARTUP_CMD = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup",
                            f"{SERVICE}.cmd")
-DEFAULT_PYTHON = "/home/dx/intel/oneapi/intelpython/latest/envs/pymatgen250508/bin/python"
+DEFAULT_PYTHON = os.environ.get("HPC_DASHBOARD_PYTHON")  # optional: offer this interpreter first
 
 LANG = "en"
 MSG = {
@@ -114,7 +115,14 @@ MSG = {
     "abort": ("已取消，什么都没改。", "Cancelled, nothing changed."),
     "keys_warn": ("注意：下面这些 key 设了密码，systemd 服务拿不到 ssh-agent，会连不上：{k}",
                   "Note: these keys have a passphrase; a systemd service can't use your ssh-agent, so it won't connect: {k}"),
-    "svc_q": ("装成 systemd 服务（开机自启、挂了自动重启）吗？需要 sudo。", "Install as a systemd service (start on boot, restart on failure)? Needs sudo."),
+    "svc_q": ("装成 systemd 服务（开机自启、挂了自动重启）吗？", "Install as a systemd service (start on boot, restart on failure)?"),
+    "svc_kind": ("装在哪：[1] 用户服务（systemctl --user，不需要 sudo，推荐）  [2] 系统服务（/etc/systemd，需要 sudo）",
+                 "Where: [1] user service (systemctl --user, no sudo, recommended)  [2] system service (/etc/systemd, needs sudo)"),
+    "linger_ok": ("已开启 linger：开机后不用登录也会启动。", "Linger enabled: it starts at boot without you logging in."),
+    "linger_fail": ("没能开启 linger（有的系统要管理员）：不开的话只在你登录时运行。需要开机自启就跑一次：sudo loginctl enable-linger {u}",
+                    "Couldn't enable linger (some systems need an admin): without it the service runs only while you're logged in. For start-at-boot run once: sudo loginctl enable-linger {u}"),
+    "done_logs_user": ("看日志：journalctl --user -u {s} -f    改了代码或 config.yaml 之后：systemctl --user restart {s}",
+                       "Logs: journalctl --user -u {s} -f    After changing code or config.yaml: systemctl --user restart {s}"),
     "svc_q_mac": ("装成 launchd 服务（登录后自启、挂了自动重启）吗？不用 sudo。", "Install as a launchd agent (start at login, restart on failure)? No sudo needed."),
     "svc_q_win": ("登录 Windows 后自动在后台启动吗？（放进启动文件夹，不用管理员）", "Start it in the background when you log in to Windows? (goes in the Startup folder, no admin needed)"),
     "win_2fa": ("注意：askpass 自检没通过（ssh 不是 Windows 自带的 OpenSSH，或者 ssh_askpass_abort.cmd/.py 跑不起来），只能用 key 登录集群；要 2FA / 密码的集群会显示\"需要 2FA\"。",
@@ -622,7 +630,7 @@ def service_installed():
         return os.path.exists(PLIST_PATH)
     if SYSTEM == "Windows":
         return os.path.exists(STARTUP_CMD)
-    return os.path.exists(UNIT_PATH)
+    return os.path.exists(USER_UNIT_PATH) or os.path.exists(UNIT_PATH)
 
 
 # ---------------- 服务：systemd（Linux）/ launchd（macOS）/ 启动文件夹（Windows） ----------------
@@ -668,7 +676,42 @@ def install_service(py, port):
         return install_launchd(py)
     if SYSTEM == "Windows":
         return install_startup(py)
-    return install_systemd(py)
+    if ask(m("svc_kind"), "1").strip() == "2":
+        return install_systemd(py)
+    return install_user_systemd(py)
+
+
+def install_user_systemd(py):
+    """systemctl --user 的服务：放在 ~/.config/systemd/user/，不需要 sudo；开 linger 后开机就启动"""
+    unit = f"""[Unit]
+Description=HPC Job Dashboard ({APP_DIR})
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory={APP_DIR}
+ExecStart={py} {APP}
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+"""
+    os.makedirs(os.path.dirname(USER_UNIT_PATH), exist_ok=True)
+    with open(USER_UNIT_PATH, "w", encoding="utf-8") as f:
+        f.write(unit)
+    ok = all(subprocess.run(["systemctl", "--user", *a]).returncode == 0
+             for a in (["daemon-reload"], ["enable", SERVICE], ["restart", SERVICE]))
+    if not ok:
+        print(m("svc_fail", c="systemctl --user"))
+        return False
+    user = os.environ.get("USER") or os.getlogin()
+    lg = subprocess.run(["loginctl", "enable-linger", user], capture_output=True, text=True)
+    print(m("linger_ok") if lg.returncode == 0 else m("linger_fail", u=user))
+    subprocess.run(["systemctl", "--user", "--no-pager", "--lines=5", "status", SERVICE])
+    print(m("svc_done"))
+    return True
 
 
 def install_systemd(py):
@@ -799,7 +842,10 @@ def restart():
         start_windows(py)
         ok = True
     else:
-        ok = run_sudo([["systemctl", "restart", SERVICE]])
+        if os.path.exists(USER_UNIT_PATH):  # 用户服务：不需要 sudo
+            ok = subprocess.run(["systemctl", "--user", "restart", SERVICE]).returncode == 0
+        else:
+            ok = run_sudo([["systemctl", "restart", SERVICE]])
     if ok:
         print(m("restarted"))
 
@@ -817,6 +863,13 @@ def uninstall():
         if os.path.exists(STARTUP_CMD):
             os.remove(STARTUP_CMD)
         print(m("unin_done", s=STARTUP_CMD))
+        return
+    if os.path.exists(USER_UNIT_PATH):
+        subprocess.run(["systemctl", "--user", "disable", "--now", SERVICE])
+        os.remove(USER_UNIT_PATH)
+        subprocess.run(["systemctl", "--user", "daemon-reload"])
+        print(m("unin_done", s=SERVICE + " (user)"))
+    if not os.path.exists(UNIT_PATH):
         return
     run_sudo([["systemctl", "disable", "--now", SERVICE]])
     if run_sudo([["rm", "-f", UNIT_PATH], ["systemctl", "daemon-reload"]]):
@@ -879,7 +932,7 @@ def main():
     host = "127.0.0.1" if values["host"] in ("0.0.0.0", "::") else values["host"]
     print(m("done_url", h=host, p=values["port"]))
     if installed:
-        print(m("done_logs", s=SERVICE) if SYSTEM == "Linux"
+        print((m("done_logs_user", s=SERVICE) if os.path.exists(USER_UNIT_PATH) else m("done_logs", s=SERVICE)) if SYSTEM == "Linux"
               else m("done_logs_file", log=LOG, py="python" if SYSTEM == "Windows" else "python3"))
 
 

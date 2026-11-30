@@ -133,3 +133,29 @@ def remove_cluster(text, name):
         break  # 顺带删掉后面一个空行
     del lines[s:e]
     return "".join(lines)
+
+
+def set_top_list(text, key, vals):
+    """改顶层的一个列表键（如 plugins_disabled: [a, b]）：有就换掉那一行（多行写法连着换），没有就加在最后；空列表删掉"""
+    return set_top_value(text, key, list(vals))
+
+
+def set_top_value(text, key, vals):
+    """改顶层的一个键：列表 / 字典写成一行 JSON（也是合法 YAML），其它用 scalar()；空的 / None 删掉这个键"""
+    lines = text.splitlines(keepends=True)
+    if vals is None or vals == [] or vals == {}:
+        new = []
+    elif isinstance(vals, (list, dict)):
+        new = [f"{key}: " + json.dumps(vals, ensure_ascii=False) + "\n"]
+    else:
+        new = [f"{key}: {scalar(vals)}\n"]
+    k = next((i for i, ln in enumerate(lines) if re.match(rf"{re.escape(key)}\s*:", ln)), None)
+    if k is None:
+        if new and lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        return "".join(lines + new)
+    e = k + 1
+    while e < len(lines) and lines[e].strip() and (lines[e].startswith((" ", "\t")) or lines[e].lstrip().startswith("- ")):
+        e += 1
+    lines[k:e] = new
+    return "".join(lines)

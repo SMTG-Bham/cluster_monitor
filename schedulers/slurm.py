@@ -323,7 +323,7 @@ UNAVAILABLE = {"down", "drain", "drained", "drng", "draining", "fail", "failg", 
 
 
 def gpu_counts(lines):
-    """sinfo -N 每节点一行 'node|partition|gres|gres_used|state' -> {分区: {alloc, idle, other, total}}（按 GPU 卡数）。
+    """sinfo -N 每节点一行 'node|partition|gres|gres_used|state' -> {分区: {alloc, idle, other, total, by_type: {型号: 同样四个数}}}（按 GPU 卡数）。
     没有 GPU 的分区不出现。宕机 / drain 的节点：还在跑的卡算 alloc，其余算 other"""
     out = {}
     for line in lines:
@@ -331,17 +331,18 @@ def gpu_counts(lines):
         if len(f) < 5:
             continue
         node, part, gres, used, state = (x.strip() for x in f[:5])
-        total = backlog.parse_gpu(gres)[1]
+        gtype, total = backlog.parse_gpu(gres)
         if not total:
             continue
         busy = min(backlog.parse_gpu(used)[1], total)
         g = out.setdefault(part.rstrip("*"), {"alloc": 0, "idle": 0, "other": 0, "total": 0})
-        g["total"] += total
-        g["alloc"] += busy
-        if re.sub(r"[^a-z]", "", state.lower()) in UNAVAILABLE:
-            g["other"] += total - busy
-        else:
-            g["idle"] += total - busy
+        # 同一个分区里混着几种卡（Sulis 的 gpulowpri = A100 + L40）：再按卡的型号分开记一份，网页上每种卡一个饼
+        t = g.setdefault("by_type", {}).setdefault(gtype or "gpu", {"alloc": 0, "idle": 0, "other": 0, "total": 0})
+        down = re.sub(r"[^a-z]", "", state.lower()) in UNAVAILABLE
+        for x in (g, t):
+            x["total"] += total
+            x["alloc"] += busy
+            x["other" if down else "idle"] += total - busy
     return out
 
 

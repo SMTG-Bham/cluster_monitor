@@ -36,7 +36,7 @@ LOOP_TAIL_BYTES = 5_000_000  # OUTCAR 可能有好几 GB，只看结尾
 LS_RE = re.compile(r"^([-dlcbps])\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(\S+)\s+(.+)$")
 
 
-def build_cmd(dirs, patterns, tail_lines=30, ls_lines=40, du_timeout=20, loop_file="OUTCAR"):
+def build_cmd(dirs, patterns, tail_lines=30, ls_lines=40, du_timeout=20, loop_file="OUTCAR", plugin_blocks=()):
     """dirs: [(workdir, [jobid, ...])]。每个目录放在子 shell 里，cd 失败不影响后面的。
     输出里目录用序号 @@DIR <n> 标记（不用路径，免得路径里有奇怪字符）。"""
 
@@ -69,11 +69,13 @@ def build_cmd(dirs, patterns, tail_lines=30, ls_lines=40, du_timeout=20, loop_fi
             f"echo '@@DIR {n}'; ( if cd -- {shlex.quote(workdir)} 2>/dev/null; then "
             f"echo \"@@COUNT $(ls -1A | wc -l)\"; {du}echo @@LS; "
             f"ls -lt --time-style=+%m-%d_%H:%M 2>/dev/null | head -n {int(ls_lines) + 1}; "
-            + "; ".join(file_cmds)
+            + "; ".join(list(file_cmds) + (["__hpc_plugins"] if plugin_blocks else []))  # 插件：在这个目录里跑各自的命令
             + "; else echo @@NODIR; fi )"
         )
     parts.append("echo @@END")
-    return "; ".join(parts)
+    # 插件的命令（pluginhost.py）只写一次，定义成函数，每个目录调用：否则目录多时命令太长（ssh 参数上限约 128 KB）
+    head = ("__hpc_plugins() { " + "; ".join(plugin_blocks) + "; }; ") if plugin_blocks else ""
+    return head + "; ".join(parts)
 
 
 def loop_warning(loop, cfg):
@@ -134,9 +136,22 @@ def parse_file(name, tail, grep):
 def parse_output(output):
     """-> {目录序号: {...}}"""
     results, cur, section, cur_file = {}, None, None, None
+    plugin = None  # 正在收集哪个插件的输出（插件输出里出现 @@ 开头的行也照收，直到 @@ENDPLUGIN）
     for raw in output.splitlines():
         line = raw.rstrip("\n")
         s = line.strip()
+        if plugin is not None and cur is not None:
+            if s == "@@ENDPLUGIN":
+                cur["plugins"][plugin] = "\n".join(cur["plugins"][plugin]).rstrip("\n")
+                plugin = None
+            else:
+                cur["plugins"][plugin].append(line)
+            continue
+        if s.startswith("@@PLUGIN ") and cur is not None:
+            plugin = s[9:].strip()
+            cur.setdefault("plugins", {})[plugin] = []
+            section, cur_file = None, None
+            continue
         if s.startswith("@@DIR "):
             cur = {"exists": True, "count": None, "size_kb": None, "ls": [], "files": []}
             try:

@@ -208,6 +208,14 @@ text_port: 8786
 # MCP 服务器（给 Claude Code 之类的 agent 当工具用，内容和 8786 一样），0 = 不开。接到 Claude Code：
 #   claude mcp add --transport http hpc http://127.0.0.1:8788/mcp
 mcp_port: 8788
+# 插件：判定 job 类型、按计算程序检查（VASP 卡住、报错……），作业状态前显示 ✓ / ! / ✗。都能在网页顶栏的插件中心开关、改设置。
+# 内置的在 plugins/，自己的放 ~/.config/hpcjobs/plugins/ 或下面的 plugin_dirs，怎么写见 plugins/README.md。改了插件要重启。
+# plugins_disabled: [vasp_status]
+# plugin_dirs: [~/my_dashboard_plugins]
+# plugin_options: {vasp_status: {stale_minutes: 120}, job_type: {auto_check_running: true, auto_max_dirs: 20}}
+# plugin_python: python3       # 集群上跑插件脚本的 python（也可以在某个集群下面单独写 plugin_python，比如 conda 环境）
+# plugin_timeout_seconds: 20   # 每个插件的命令最多跑多久（插件的 MANIFEST["remote"]["timeout"] 可以自己定）
+# plugin_output_kb: 64          # 每个插件的输出最多收多少
 # 只允许这些地址（IP 或网段）打开页面，其他地址返回 403。不写 = 不限制。
 # host 设成 0.0.0.0 时建议写上，比如只让本机和 ZeroTier 网段看：
 #   allow_from: [127.0.0.1, "::1", 192.168.192.0/24]
