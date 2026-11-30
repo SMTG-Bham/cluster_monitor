@@ -512,7 +512,8 @@ def attention(view, alerts, release=None):
         # 有没有后续：同一个目录（按 key，跨集群）还有作业在跑 / 排 / 等依赖。双交时另一边接着跑也算
         conts = [(cl, js) for cl, js in groups.get(k, {}).items()]
         followed = bool(conts)
-        where = "; ".join(f"continuing on {cl} ({', '.join(f'{x['id']} {disp_state(x)}' for x in js[:3])})" for cl, js in conts)
+        # 不在 f-string 里套同样的引号（Python 3.12 之前不认）
+        where = "; ".join("continuing on {} ({})".format(cl, ", ".join(f"{x['id']} {disp_state(x)}" for x in js[:3])) for cl, js in conts)
         if j["state"] == "TIMEOUT" and (not followed or full):
             rows.append(["ENDED_TIMEOUT" if not followed else "ENDED_TIMEOUT_CONTINUED", j["cluster"], j["id"], j.get("workdir"),
                          f"TIMEOUT at {j.get('end')} after {j.get('time_used')}/{j.get('time_limit')}; " + (where or "nothing queued for this dir on any cluster"),
