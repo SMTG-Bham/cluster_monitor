@@ -122,6 +122,8 @@ to true proportions. Prefer tooltips to legends; put long explanations behind a 
 
 ## Contributing checklist
 
+- Run the tests: `python -m unittest discover -s tests -t .` (no ssh; see `tests/fakecluster.py`). New behaviour gets a
+  test: a plugin gets a sample folder in `tests/test_plugins.py`, a parser gets canned output in `tests/fakecluster.py`.
 - Test on a copy, not on a dashboard you rely on: copy the repo, set other ports in its `config.yaml`
   (`port`, `text_port`, `mcp_port`), start it, check with `curl` and a browser (also at phone width), then stop it.
   Flask caches templates: restart after editing `index.html`.

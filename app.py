@@ -57,10 +57,12 @@ from schedulers.base import (ACTIVE, PENDING, array_tasks, base_jid, dependency_
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 if sys.stdout is None:  # Windows 计划任务用 pythonw 跑，没有控制台：输出写进 dashboard.log
     sys.stdout = sys.stderr = open(os.path.join(APP_DIR, "dashboard.log"), "a", encoding="utf-8", buffering=1)
-CONFIG_PATH = os.path.join(APP_DIR, "config.yaml")
+# 测试（tests/）用这两个环境变量把配置和数据指到临时目录；平时不用设
+CONFIG_PATH = os.environ.get("HPCDASH_CONFIG") or os.path.join(APP_DIR, "config.yaml")
+DATA_DIR = os.environ.get("HPCDASH_DATA_DIR") or APP_DIR  # 缓存、网页设置、waitlog、模型、备份的默认位置
 EXAMPLE_CONFIG_PATH = os.path.join(APP_DIR, "config.example.yaml")
-CACHE_PATH = os.path.join(APP_DIR, ".dashboard_cache.json")  # storage: files 时用；SQLite 时只在第一次导入
-CACHE_DB = os.path.join(APP_DIR, ".dashboard_cache.sqlite")
+CACHE_PATH = os.path.join(DATA_DIR, ".dashboard_cache.json")  # storage: files 时用；SQLite 时只在第一次导入
+CACHE_DB = os.path.join(DATA_DIR, ".dashboard_cache.sqlite")
 # 缓存里按 "字段<TAB>键" 一条条存（只写变了的）；last_refresh 单独一条。目录的键里有 \0（dir_key），存的时候换成 \x1f
 CACHE_FIELDS = ("last_good", "results", "inspect_dirs", "inspect_job_err", "qos_info", "backlog", "ssh_log")
 
@@ -76,7 +78,7 @@ def cache_key_split(key):
         field, _, sub = key.partition("\0")
     return field, sub.replace(chr(31), chr(0))
 # 网页上改的设置（目前只有自动刷新间隔），比 config.yaml 优先
-SETTINGS_PATH = os.path.join(APP_DIR, ".dashboard_settings.json")
+SETTINGS_PATH = os.path.join(DATA_DIR, ".dashboard_settings.json")
 INSPECT_CHUNK = 8  # 每次 SSH 看几个目录
 MAX_IDS_PER_DIR = 10
 # 排队原因匹配这些（通配符）= 不改提交脚本 / 不找管理员就永远不会开始，页面顶上告警。
@@ -273,8 +275,8 @@ class Backend:
             print(f"plugin {src}: {err}")
         # 每次刷新把请求资源 / 当时的集群状态 / 等待时间记到 waitlog/*.csv（以后建模用）
         self.waitlog = None
-        self.waitlog_dir = os.path.join(APP_DIR, config.get("waitlog_dir", "waitlog"))
-        self.backup_dir = os.path.join(APP_DIR, config.get("waitlog_backup_dir", "waitlog_backups"))
+        self.waitlog_dir = os.path.join(DATA_DIR, config.get("waitlog_dir", "waitlog"))
+        self.backup_dir = os.path.join(DATA_DIR, config.get("waitlog_backup_dir", "waitlog_backups"))
         self.waitlog_full = None  # 超过 waitlog_max_mb 时：{"size_mb", "limit_mb"}，不再写入
         if config.get("waitlog", True):
             self.waitlog = waitlog.WaitLog(self.waitlog_dir, sqlite=self.use_sqlite)
@@ -283,7 +285,7 @@ class Backend:
         self.predictor = None
         if self.waitlog and config.get("wait_model", True):
             self.predictor = predictor.Predictor(
-                os.path.join(APP_DIR, config.get("wait_model_path", "models/wait_model.pkl")),
+                os.path.join(DATA_DIR, config.get("wait_model_path", "models/wait_model.pkl")),
                 config.get("wait_model_half_life_days", 14))
             self.predictor.set_runs(self.waitlog)
         self.load_cache()

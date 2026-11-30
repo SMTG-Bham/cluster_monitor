@@ -172,6 +172,11 @@ class WaitLog:
         if n:
             print("waitlog: imported CSV into SQLite: " + ", ".join(f"{k} {v}" for k, v in n.items()))
 
+    def close(self):
+        if self.store:
+            self.store.close()
+            self.store = None
+
     def snapshot_rows(self, kind):
         """kind = "qos" / "part"：快照表的所有行（SQLite 或 CSV）"""
         table, fname, _ = SNAP_TABLES[kind]

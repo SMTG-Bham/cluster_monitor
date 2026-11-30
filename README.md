@@ -428,6 +428,18 @@ registering it in `schedulers/__init__.py`.
 - **SGE output files**: SGE writes `jobname.o12345`; give that cluster its own
   `inspect_files` with `"*.o{id}"`.
 
+### Tests
+
+```bash
+python -m unittest discover -s tests -t .
+```
+No ssh and nothing of yours is touched: a fake Slurm cluster (`tests/fakecluster.py`) answers the refresh commands, and
+the config and data live in a temporary folder (`HPCDASH_CONFIG` / `HPCDASH_DATA_DIR`). Covered: the whole refresh path
+(parallel, parsing, ranking, worst-case axis, waitlog, cache, a failing cluster), the web and 8786 interfaces (gzip / ETag,
+folder details, TSV conventions, reports), every built-in plugin on sample job folders run through a real shell, the carbon
+formula, SQLite vs files storage, `configedit`, the stdlib-only rule, and (with `node`) the page's JavaScript syntax and
+that every UI string exists in both languages. GitHub Actions runs them on every push.
+
 ### Known limitations
 
 - Dependencies are only resolved within one cluster (Slurm has no cross-cluster dependencies).
@@ -743,6 +755,17 @@ hpcjobs configure | restart | uninstall | web
   `allow_from: [127.0.0.1, "::1", 192.168.192.0/24]`。
 - **SGE 的输出文件**：SGE 写的是 `job名.o12345`，给这个集群单独写 `inspect_files`，
   加上 `"*.o{id}"`。
+
+### 测试
+
+```bash
+python -m unittest discover -s tests -t .
+```
+不 ssh，也不碰你的配置和数据：假的 Slurm 集群（`tests/fakecluster.py`）回答刷新命令，配置和数据放在临时目录
+（`HPCDASH_CONFIG` / `HPCDASH_DATA_DIR`）。测了：整个刷新流程（并行、解析、排位、最坏估计、waitlog、缓存、某个集群连不上），
+网页和 8786 接口（gzip / ETag、目录详情、TSV 约定、报告），每个内置插件在模拟的作业目录上用真的 shell 跑一遍，碳足迹公式，
+SQLite 和文件两种存储，`configedit`，"只用标准库"的规定，以及（有 `node` 时）页面的 JavaScript 语法和每个界面文字中英文都有。
+每次推送 GitHub Actions 会自动跑。
 
 ### 已知限制
 
