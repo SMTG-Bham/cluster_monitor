@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#161922">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="static/icon-192.png">
+<link rel="icon" href="static/icon-192.png" sizes="192x192" type="image/png">
+<link rel="icon" href="static/icon-16.png" sizes="16x16" type="image/png">
+<link rel="icon" href="static/icon-32.png" sizes="32x32" type="image/png">  <!-- 放最后：Firefox 用最后一个 -->
 <link rel="apple-touch-icon" href="static/icon-192.png">
 <title>HPC Job Dashboard</title>
 <script>
@@ -58,7 +60,8 @@
   *{box-sizing:border-box;}
   body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);font-size:13px;}
   header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--panel);flex-wrap:wrap;}
-  header h1{font-size:15px;margin:0 6px 0 0;font-weight:600;}
+  header h1{font-size:15px;margin:0 6px 0 0;font-weight:600;line-height:0;}
+  header h1 img{display:block;width:30px;height:30px;border-radius:7px;}  /* logo：彩色环 + 急（tools/make_icons.py） */
   .muted{color:var(--muted);font-size:12px;}
   .spacer{flex:1;}
   select,input[type=text],input[type=number]{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 9px;font-size:13px;}
@@ -400,7 +403,7 @@
 <body>
 
 <header>
-  <h1>HPC Job Dashboard</h1>
+  <h1><img src="static/icon-192.png" alt="HPC Job Dashboard" title="HPC Job Dashboard"></h1>
   <span class="muted" id="updated"></span>
   <div class="dd" id="clusterDD"></div>
   <div class="dd" id="qosDD"></div>

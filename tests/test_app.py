@@ -139,6 +139,29 @@ class RefreshTest(unittest.TestCase):
         self.assertTrue(app.backend.results["demo"]["ok"])
 
 
+class IconsTest(unittest.TestCase):
+    """页面和 PWA 清单里引用的图标都在，尺寸和写的一样（PNG 头里的宽高）"""
+
+    def size(self, client, src):
+        r = client.get("/" + src)
+        self.assertEqual(r.status_code, 200, src)
+        self.assertEqual(r.data[:8], b"\x89PNG\r\n\x1a\n", src)
+        return f"{int.from_bytes(r.data[16:20], 'big')}x{int.from_bytes(r.data[20:24], 'big')}"
+
+    def test_icons_exist_with_declared_sizes(self):
+        import re
+        client = app.app.test_client()
+        html = client.get("/").get_data(as_text=True)
+        links = re.findall(r'<link rel="icon" href="([^"]+)" sizes="([^"]+)"', html)
+        self.assertGreaterEqual(len(links), 3)
+        for src, sizes in links:
+            self.assertEqual(self.size(client, src), sizes)
+        for icon in client.get("/manifest.webmanifest").get_json()["icons"]:
+            self.assertEqual(self.size(client, icon["src"]), icon["sizes"])
+        logo = re.search(r'<h1><img src="([^"]+)"', html).group(1)  # 左上角的 logo
+        self.size(client, logo)
+
+
 class ParallelTest(unittest.TestCase):
     def test_clusters_run_at_the_same_time(self):
         slow = fakecluster.FakeSSH()
