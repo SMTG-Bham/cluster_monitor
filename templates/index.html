@@ -387,11 +387,20 @@
   #mlBest .c{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:4px 10px;}
   #autoSel{font-size:12px;}
   #langBtn,#themeBtn{font-size:12px;padding:5px 8px;}
+  /* 搜索：平时只是一个放大镜，点一下（或按 /）展开成输入框；空着离开就收回去 */
+  .srch{position:relative;display:inline-flex;align-items:center;}
+  #searchBtn{display:inline-flex;align-items:center;padding:6px 8px;color:var(--muted);}
+  #searchBtn svg{width:15px;height:15px;}
+  header .srch input[type=text]{width:0;padding:5px 0;border-color:transparent;opacity:0;pointer-events:none;transition:width .18s ease,opacity .18s;}
+  .srch.open #searchBtn{position:absolute;left:1px;top:50%;transform:translateY(-50%);background:none;border-color:transparent;pointer-events:none;z-index:1;}
+  header .srch.open input[type=text]{width:220px;padding:5px 9px 5px 30px;border-color:var(--border);opacity:1;pointer-events:auto;}
   #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--border);padding:6px 14px;border-radius:6px;opacity:0;transition:opacity .2s;pointer-events:none;}
   #toast.show{opacity:1;}
   @media (max-width:640px){
     header{padding:8px 16px;position:relative;}  /* 手机上顶栏很高，不固定在顶上，免得挡住半个屏幕 */ main{padding:12px 16px 40px;}
     input[type=text]{width:100%;}
+    header .srch.open{flex:1 1 100%;}
+    header .srch.open input[type=text]{width:100%;}
     #ovGrid{grid-template-columns:1fr;}
     .theme-pop{left:0;right:auto;}
     .alertbox .ai .cmd{max-height:5.4em;overflow:auto;display:block;}  /* 很长的 scontrol release 命令：手机上只露几行，可以滚，点一下照样复制 */
@@ -419,7 +428,7 @@
     <option value="done" data-i18n="f_done"></option>
     <option value="failed" data-i18n="f_failed"></option>
   </select>
-  <input type="text" id="searchBox" data-i18n-ph="search_ph">
+  <span class="srch" id="srch"><button id="searchBtn" type="button" data-i18n-title="search_open"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.8"/><path d="M10.4 10.4 14.5 14.5"/></svg></button><input type="text" id="searchBox" data-i18n-ph="search_ph"></span>
   <span class="spacer"></span>
   <span class="muted" id="progText"></span>
   <span class="muted" id="summary"></span>
@@ -540,6 +549,7 @@ const I18N = {
     f_all_states: "全部状态", f_active: "活跃（运行+排队）", f_running: "运行中", f_pending: "排队中（不含等依赖）",
     f_dep: "等依赖", f_held: "被挂起（release 就能跑）", f_never: "不会开始（要改 / 重交）", f_just_done: "上次刷新以来结束", f_done: "已结束", f_failed: "最近一个失败/取消",
     search_ph: "搜索 job id / 名字 / 节点 / QoS",
+    search_open: "搜索（快捷键 /）",
     refresh: "立即刷新", refreshing: "刷新中…", queued_btn: "已加入队列",
     collapse: "收起", expand: "展开", expand_all: "全部展开", collapse_all: "全部收起", show_all: "显示全部",
     bl_title: "积压", bl_how: "排队积压怎么算的（每个分区现在的活要多久才能消化完，每几分钟更新一次）",
@@ -766,6 +776,7 @@ const I18N = {
     f_all_states: "All states", f_active: "Active (running + pending)", f_running: "Running", f_pending: "Pending (not deps)", f_dep: "Waiting on deps", f_held: "Held (release to run)", f_never: "Won't start (fix / resubmit)",
     f_just_done: "Finished since last refresh", f_done: "Finished", f_failed: "Last one failed/cancelled",
     search_ph: "Search job id / name / node / QoS",
+    search_open: "Search (shortcut /)",
     refresh: "Refresh", refreshing: "Refreshing…", queued_btn: "Queued",
     collapse: "Hide", expand: "Show", expand_all: "Expand all", collapse_all: "Collapse all", show_all: "Show all",
     bl_title: "Backlog", bl_how: "How is the backlog computed? (how long each partition needs to drain its current work; updated every few minutes)",
@@ -2818,6 +2829,20 @@ document.getElementById("jobsBody").addEventListener("click", e => {
 });
 document.getElementById("stateFilter").addEventListener("change", e => setFilter("state", e.target.value));
 document.getElementById("searchBox").addEventListener("input", e => { filters.search = e.target.value.trim(); renderJobs(); });
+// 放大镜：点一下展开、聚焦；输入框空着失去焦点就收回去；Esc 清空并收起；在别处按 / 直接开始搜索
+function openSearch(){ document.getElementById("srch").classList.add("open"); document.getElementById("searchBox").focus(); }
+document.getElementById("searchBtn").addEventListener("click", openSearch);
+document.getElementById("searchBox").addEventListener("blur", e => { if (!e.target.value.trim()) document.getElementById("srch").classList.remove("open"); });
+document.getElementById("searchBox").addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  e.target.value = ""; e.target.dispatchEvent(new Event("input")); e.target.blur();
+});
+document.addEventListener("keydown", e => {
+  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+  const el = document.activeElement, tag = el && el.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (el && el.isContentEditable)) return;
+  e.preventDefault(); openSearch();
+});
 document.getElementById("expandAll").addEventListener("click", () => {
   buildGroups(lastData.jobs).filter(groupVisible).forEach(g => { if (g.jobs.length > 1) expanded.add(g.key); });
   savePref("expanded", [...expanded]); renderJobs();
