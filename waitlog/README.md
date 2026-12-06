@@ -30,7 +30,7 @@ off with `waitlog: false` in config.yaml.
 | obs_slurm_est_start, obs_slurm_est_wait_h | Slurm's own estimated start / estimated wait (hours) at that time; usable as a baseline |
 | obs_qos_all_running/pending | cluster-wide running / pending in this QoS at that time (empty if the cluster hides other users' jobs) |
 | obs_qos_mine_running/pending | your own running / pending in this QoS at that time |
-| obs_bl_* | backlog estimate at that time (see the main README): partition, CPU backlog range, GPU backlog range, bottleneck, age of the backlog data (minutes) |
+| obs_bl_* | backlog estimate at that time (see [docs/page.md](../docs/page.md#qos--partitions--backlog)): partition, CPU backlog range, GPU backlog range, bottleneck, age of the backlog data (minutes) |
 | obs_part_all_running/pending | cluster-wide running / pending in that partition (all QoS) at that time |
 | obs_ml_q20/q50/q80_h | what the wait-prediction model predicted at that time (hours still to wait); for checking the model later |
 
@@ -85,7 +85,7 @@ backlog data updated.
 | obs_slurm_est_start, obs_slurm_est_wait_h | 当时 Slurm 自己估计的开始时间 / 估计等待（小时），可以当 baseline |
 | obs_qos_all_running/pending | 当时这个 QoS 全集群的运行 / 排队数（集群不让看别人的 job 时为空） |
 | obs_qos_mine_running/pending | 当时我自己在这个 QoS 的运行 / 排队数 |
-| obs_bl_* | 当时的积压估计（见主 README）：分区、CPU 积压范围、GPU 积压范围、瓶颈、积压数据有多旧（分钟） |
+| obs_bl_* | 当时的积压估计（见 [docs/zh/page.md](../docs/zh/page.md#qos--分区--积压)）：分区、CPU 积压范围、GPU 积压范围、瓶颈、积压数据有多旧（分钟） |
 | obs_part_all_running/pending | 当时这个分区全集群的运行 / 排队数（所有 QoS） |
 | obs_ml_q20/q50/q80_h | 当时预测模型给的"还要等几小时"，以后用来检验模型 |
 | cpu_eff, max_rss_mb, mem_req_mb | 结束后 sacct 给的 CPU 使用率（TotalCPU / (用时 × 核数)）、峰值内存、申请的内存（MB）；加这几列之前的旧行为空 |

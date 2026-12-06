@@ -1,7 +1,8 @@
 # Design notes
 
 How the dashboard is built and the rules it keeps. Read this before changing behaviour or sending a pull request;
-the user guide is the [README](../README.md), plugin authoring is [plugins/README.md](../plugins/README.md).
+the user guide is the [README](../README.md) and the other files in this folder, plugin authoring is
+[plugins/README.md](../plugins/README.md).
 
 ## What it is (and is not)
 
