@@ -268,8 +268,10 @@ section to the tables (remembered per browser). Hover any mark for its numbers.
   how old it is
 - Click a Job ID to copy it (handy for `scancel` or `--dependency=afterok:ID`)
 - Hover a name for full details (raw dependency string, submit/start/end times etc.)
-- Filter by cluster / QoS / state and search at the top; expanded rows and filters are
-  remembered in the browser
+- Filter at the top: the cluster and QoS lists are multi-select (All / Invert / Clear; click a name to show only that)
+  and filter the whole page (alerts, suggestion, overview, jobs); the QoS list shows only the ticked clusters. The eye
+  on a row hides that cluster / QoS for good (saved to `config.yaml`, also hidden from agents and `hpcjobs`). The
+  magnifier opens the search box (or press `/`; Esc clears it). Expanded rows and filters are remembered in the browser
 - "Refresh" queues a refresh in the background and returns immediately; the data updates
   when the progress bar finishes
 - Switch between English / 中文 at the top right (remembered in the browser)
@@ -437,8 +439,9 @@ No ssh and nothing of yours is touched: a fake Slurm cluster (`tests/fakecluster
 the config and data live in a temporary folder (`HPCDASH_CONFIG` / `HPCDASH_DATA_DIR`). Covered: the whole refresh path
 (parallel, parsing, ranking, worst-case axis, waitlog, cache, a failing cluster), the web and 8786 interfaces (gzip / ETag,
 folder details, TSV conventions, reports), every built-in plugin on sample job folders run through a real shell, the carbon
-formula, SQLite vs files storage, `configedit`, the stdlib-only rule, and (with `node`) the page's JavaScript syntax and
-that every UI string exists in both languages.
+formula, SQLite vs files storage, `configedit`, the stdlib-only rule, (with `node`) the page's JavaScript syntax and
+that every UI string exists in both languages, and (with Chrome and `websocket-client`) clicks in a real headless
+browser: the top filters, the search box and the phone layout.
 
 ### Known limitations
 
@@ -635,7 +638,9 @@ ssh-agent，所以 key 不能设密码；macOS 的 LaunchAgent 在你的登录�
 - 集群暂时连不上时继续显示上一次拉到的数据（变灰），卡片上写着是几点的旧数据
 - 点 Job ID 复制（方便 `scancel` 或者 `--dependency=afterok:ID`）
 - 鼠标停在名字上能看到完整信息（原始 dependency 字符串、提交/开始/结束时间等）
-- 顶部可以按集群 / QoS / 状态筛选、搜索；展开状态和筛选条件会记在浏览器里
+- 顶部筛选：集群和 QoS 都是多选（全选 / 反选 / 清除，点名字 = 只看它），整个页面跟着变（提醒、推荐、总览、job 表）；
+  QoS 只列勾着的集群的。每行右边的眼睛 = 长期隐藏（写进 `config.yaml`，agent 和 `hpcjobs` 也不显示）。
+  放大镜点开搜索框（或者按 `/`，Esc 清空）。展开状态和筛选条件会记在浏览器里
 - "立即刷新"把一次刷新放进后台队列，马上返回；进度条走完数据就更新了
 - 右上角可以切换中文 / English（记在浏览器里）
 - **展开**一组（或单个）job 时，后台会去读每个 job 的工作目录（squeue `%Z` / sacct
@@ -768,7 +773,8 @@ python -m unittest discover -s tests -t .
 不 ssh，也不碰你的配置和数据：假的 Slurm 集群（`tests/fakecluster.py`）回答刷新命令，配置和数据放在临时目录
 （`HPCDASH_CONFIG` / `HPCDASH_DATA_DIR`）。测了：整个刷新流程（并行、解析、排位、最坏估计、waitlog、缓存、某个集群连不上），
 网页和 8786 接口（gzip / ETag、目录详情、TSV 约定、报告），每个内置插件在模拟的作业目录上用真的 shell 跑一遍，碳足迹公式，
-SQLite 和文件两种存储，`configedit`，"只用标准库"的规定，以及（有 `node` 时）页面的 JavaScript 语法和每个界面文字中英文都有。
+SQLite 和文件两种存储，`configedit`，"只用标准库"的规定，（有 `node` 时）页面的 JavaScript 语法和每个界面文字中英文都有，
+以及（有 Chrome 和 `websocket-client` 时）在真的无头浏览器里点：顶上的筛选、搜索框、手机布局。
 
 ### 已知限制
 

@@ -81,6 +81,15 @@
   .dd-row.off .pick{color:var(--muted);text-decoration:line-through;}
   .dd-row.grp{color:var(--muted);font-size:11px;padding-top:8px;}
   .dd-row.sub{padding-left:22px;}
+  .dd-tools{display:flex;gap:6px;padding:4px 12px 6px;margin-bottom:4px;border-bottom:1px solid var(--border);}
+  .dd-tools button{font-size:12px;padding:2px 10px;}
+  .dd-row.unsel .pick{color:var(--muted);}
+  .dd-row.muted{color:var(--muted);}
+  .dd-eye{display:inline-flex;align-items:center;background:none;border:none;padding:3px 4px;margin-left:6px;color:var(--muted);opacity:.5;}
+  .dd-row:hover .dd-eye,.dd-eye.hid{opacity:1;}
+  .dd-eye:hover{color:var(--text);}
+  .dd-eye svg{width:15px;height:15px;}
+  .dd-btn.on{border-color:var(--accent);color:var(--accent);}
   .dd-note{font-size:10.5px;color:var(--muted);padding:6px 12px 2px;border-top:1px solid var(--border);margin-top:4px;white-space:normal;}
   button{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 11px;font-size:13px;cursor:pointer;}
   button:hover{border-color:var(--accent);}
@@ -587,7 +596,12 @@ const I18N = {
     mine_summary: (r, p, dr, dq, h, nv) => `我的：<span class="n-r">${r}</span> 运行${dr ? `（<span class="dep-n" title="${esc(t("dep_tip_run"))}">+${dr}</span> 等依赖）` : ""} · <span class="n-pd">${p}</span> 排队${dq ? `（<span class="dep-n" title="${esc(t("dep_tip_queue"))}">+${dq}</span> 等依赖）` : ""}${h ? ` · <span class="n-held" title="${esc(t("held_tip"))}">${h}</span> 挂起` : ""}${nv ? ` · <span class="n-never" title="${esc(t("never_tip"))}">${nv}</span> 不会开始` : ""}`,
     dep_tip_run: "等依赖的 job，前置 job 正在跑：跑完就轮到它们（不算在排队）",
     dep_tip_queue: "等依赖的 job，前置 job（或者依赖链最前面的那个）还在排队：要等它排到、跑完才会开始（不算在排队）",
-    dd_vis_tip: "勾掉 = 网页上不显示（照样刷新；写进 config.yaml）", dd_note: "左边的勾 = 显示 / 隐藏（写进 config.yaml）；点名字 = 只看它",
+    dd_note: "勾 = 在这个页面上显示（只记在这个浏览器）；点名字 = 只看它；眼睛 = 隐藏并写进 config.yaml",
+    dd_all: "全选", dd_invert: "反选", dd_none: "清除", dd_only_tip: "只看它",
+    dd_hide_tip: "隐藏：写进 config.yaml，agent 和命令行也不显示（照样刷新）", dd_unhide_tip: "已隐藏（config.yaml）：点一下恢复",
+    dd_no_cluster: "没选集群", dd_no_qos: "没选 QoS", dd_no_qos_list: "勾着的集群没有 QoS",
+    dd_n_clusters: (a, b) => `${a} / ${b} 个集群`, dd_n_qos: (a, b) => `${a} / ${b} 个 QoS`,
+    ml_filtered_none: "顶上的筛选把能交的分区都去掉了",
     vis_err: e => `没能写进 config.yaml：${e}`,
     data_at: s => `${s} 的数据`, refresh_one: c => `只刷新 ${c}`, refreshing_one: c => `正在刷新 ${c}…`,
     th_mine: "我的", th_all: "全集群",
@@ -814,7 +828,12 @@ const I18N = {
     mine_summary: (r, p, dr, dq, h, nv) => `Mine: <span class="n-r">${r}</span> running${dr ? ` (<span class="dep-n" title="${esc(t("dep_tip_run"))}">+${dr}</span> waiting on deps)` : ""} · <span class="n-pd">${p}</span> pending${dq ? ` (<span class="dep-n" title="${esc(t("dep_tip_queue"))}">+${dq}</span> waiting on deps)` : ""}${h ? ` · <span class="n-held" title="${esc(t("held_tip"))}">${h}</span> held` : ""}${nv ? ` · <span class="n-never" title="${esc(t("never_tip"))}">${nv}</span> won't start` : ""}`,
     dep_tip_run: "Waiting on dependencies whose predecessor is running: they're next once it ends (not counted as queueing)",
     dep_tip_queue: "Waiting on dependencies whose predecessor (or the head of the chain) is still queued: they start only after it gets through the queue and ends (not counted as queueing)",
-    dd_vis_tip: "Untick = hide on the page (still refreshed; saved to config.yaml)", dd_note: "Tick = show / hide (saved to config.yaml); click a name = show only that",
+    dd_note: "Tick = show on this page (remembered in this browser); click a name = only that; eye = hide and save to config.yaml",
+    dd_all: "All", dd_invert: "Invert", dd_none: "Clear", dd_only_tip: "Show only this",
+    dd_hide_tip: "Hide: saved to config.yaml, also hidden from agents and the CLI (still refreshed)", dd_unhide_tip: "Hidden (config.yaml): click to show again",
+    dd_no_cluster: "No cluster", dd_no_qos: "No QoS", dd_no_qos_list: "The selected clusters have no QoS",
+    dd_n_clusters: (a, b) => `${a} of ${b} clusters`, dd_n_qos: (a, b) => `${a} of ${b} QoS`,
+    ml_filtered_none: "The filters at the top leave no partition to suggest",
     vis_err: e => `Couldn't save to config.yaml: ${e}`,
     data_at: s => `data from ${s}`, refresh_one: c => `Refresh ${c} only`, refreshing_one: c => `Refreshing ${c}…`,
     th_mine: "Mine", th_all: "Cluster",
@@ -1061,7 +1080,8 @@ const localTime = iso => iso ? new Date(iso).toLocaleTimeString([], {hour: "2-di
 
 // ---- 本地记住的界面状态（只是个人偏好，丢了也没关系）----
 let expanded = new Set(loadPref("expanded", []).map(k => k.replace("\u0000", "/")));
-let filters = Object.assign({cluster:"", qos:"", part:"", state:"", search:""}, loadPref("filters", {}));
+let filters = Object.assign({offC: [], offQ: [], qos: "", part: "", state: "", search: ""}, loadPref("filters", {}));
+for (const k of ["offC", "offQ"]) if (!Array.isArray(filters[k])) filters[k] = [];
 filters.search = "";
 let ovCollapsed = loadPref("ovCollapsed", false);
 let treeOpen = loadPref("treeOpen", {});  // "集群|QoS" -> 展开/收起（没记过的用默认）
@@ -1131,7 +1151,6 @@ function buildGroups(jobs){
 }
 
 function groupVisible(g){
-  if (filters.cluster && g.cluster !== filters.cluster) return false;
   if (filters.qos){
     const [c, q] = filters.qos.split("|");
     if (g.cluster !== c || !g.jobs.some(j => j.qos === q)) return false;
@@ -2302,60 +2321,129 @@ function overviewCard(c){
     </table>`}${foot}</div>`;
 }
 
-// 顶上的集群 / QoS 下拉框：每行左边勾选框 = 显示 / 隐藏（写进 config.yaml），点名字 = 筛选只看它
+// 顶上的集群 / QoS 下拉框（多选，只记在这个浏览器）：勾着的 = 整个页面上显示（提醒、推荐、总览、job 表），
+// 点名字 = 只看它，全选 / 反选 / 清除。右边的眼睛 = 隐藏并写进 config.yaml（agent 和命令行也不显示），和筛选分开
 let ddOpen = "";
-function renderFilters(){
+const EYE_PATH = `<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>`;
+const eyeSvg = off => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">${EYE_PATH}${off ? `<path d="M2.5 13.5 13.5 2.5"/>` : ""}</svg>`;
+// 能筛选的：config.yaml 里没隐藏的集群；QoS 只列勾着的集群里没隐藏的
+function ddLists(){
   const all = fullData ? fullData.clusters || [] : [];
-  const row = (cls, check, pick, label, title) => `<div class="dd-row ${cls}">${check}<span class="pick" ${pick}${title ? ` title="${esc(title)}"` : ""}>${label}</span></div>`;
-  const box = (attr, on, dis) => `<input type="checkbox" ${attr} ${on ? "checked" : ""} ${dis ? "disabled" : ""} title="${esc(t("dd_vis_tip"))}">`;
-  const cdd = document.getElementById("clusterDD"), qdd = document.getElementById("qosDD");
-  cdd.innerHTML = `<button class="dd-btn" data-dd="clusterDD">${esc(filters.cluster || t("all_clusters"))}</button><div class="dd-panel">`
-    + row(filters.cluster ? "" : "sel", `<input type="checkbox" style="visibility:hidden">`, `data-pick="cluster" data-v=""`, esc(t("all_clusters")))
-    + all.map(c => row(`${filters.cluster === c.name ? "sel" : ""} ${c.visible === false ? "off" : ""}`,
-                       box(`data-vis-cluster="${esc(c.name)}"`, c.visible !== false), `data-pick="cluster" data-v="${esc(c.name)}"`, esc(c.name))).join("")
-    + `<div class="dd-note">${esc(t("dd_note"))}</div></div>`;
-  let qrows = row(filters.qos ? "" : "sel", `<input type="checkbox" style="visibility:hidden">`, `data-pick="qos" data-v=""`, esc(t("all_qos")));
+  const cs = all.filter(c => c.visible !== false), qs = [];
+  for (const c of cs){
+    if (filters.offC.includes(c.name)) continue;
+    for (const q of c.qos || []) if (!(c.hidden_qos || []).includes(q.name)) qs.push(c.name + "|" + q.name);
+  }
+  return {all, cs: cs.map(c => c.name), qs};
+}
+function ddLabel(keys, off, allKey, noneKey, nKey, fmt){
+  const on = keys.filter(k => !off.includes(k));
+  return {active: on.length < keys.length,
+          text: on.length === keys.length ? t(allKey) : !on.length ? t(noneKey) : on.length <= 2 ? on.map(fmt).join(", ") : t(nKey, on.length, keys.length)};
+}
+function renderFilters(){
+  const {all, cs, qs} = ddLists();
+  const row = (cls, check, pick, label, eye) => `<div class="dd-row ${cls}">${check}<span class="pick" ${pick}>${label}</span>${eye}</div>`;
+  const chk = (attr, on, dis) => `<input type="checkbox" ${attr} ${on ? "checked" : ""} ${dis ? "disabled" : ""}>`;
+  const eye = (attr, vis) => `<button type="button" class="dd-eye ${vis ? "" : "hid"}" ${attr} data-vis-to="${vis ? 0 : 1}" title="${esc(t(vis ? "dd_hide_tip" : "dd_unhide_tip"))}">${eyeSvg(!vis)}</button>`;
+  const tools = scope => `<div class="dd-tools">${["all", "invert", "none"].map(a => `<button type="button" data-ddact="${a}" data-scope="${scope}">${t("dd_" + a)}</button>`).join("")}</div>`;
+  const pickAttr = (kind, v) => `data-pick="${kind}" data-v="${esc(v)}" title="${esc(t("dd_only_tip"))}"`;
+  const crows = all.map(c => {
+    const hid = c.visible === false, on = !hid && !filters.offC.includes(c.name);
+    return row(`${on ? "" : "unsel"} ${hid ? "off" : ""}`, chk(`data-fc="${esc(c.name)}"`, on, hid),
+               hid ? "" : pickAttr("cluster", c.name), esc(c.name), eye(`data-vis-cluster="${esc(c.name)}"`, !hid));
+  }).join("");
+  let qrows = "";
   for (const c of all){
-    if (!(c.qos || []).length) continue;
+    if (c.visible === false || filters.offC.includes(c.name) || !(c.qos || []).length) continue;
     qrows += `<div class="dd-row grp">${esc(c.name)}</div>`;
     for (const q of c.qos){
-      const v = c.name + "|" + q.name, on = !(c.hidden_qos || []).includes(q.name);
-      qrows += row(`sub ${filters.qos === v ? "sel" : ""} ${on && c.visible !== false ? "" : "off"}`,
-                   box(`data-vis-qos="${esc(v)}"`, on, c.visible === false), `data-pick="qos" data-v="${esc(v)}"`, esc(q.name));
+      const v = c.name + "|" + q.name, hid = (c.hidden_qos || []).includes(q.name), on = !hid && !filters.offQ.includes(v);
+      qrows += row(`sub ${on ? "" : "unsel"} ${hid ? "off" : ""}`, chk(`data-fq="${esc(v)}"`, on, hid),
+                   hid ? "" : pickAttr("qos", v), esc(q.name), eye(`data-vis-qos="${esc(v)}"`, !hid));
     }
   }
-  qdd.innerHTML = `<button class="dd-btn" data-dd="qosDD">${esc(filters.qos ? filters.qos.replace("|", " / ") : t("all_qos"))}</button>`
-    + `<div class="dd-panel">${qrows}<div class="dd-note">${esc(t("dd_note"))}</div></div>`;
-  for (const d of [cdd, qdd]) d.classList.toggle("open", ddOpen === d.id);
+  const cl = ddLabel(cs, filters.offC, "all_clusters", "dd_no_cluster", "dd_n_clusters", x => x);
+  const ql = ddLabel(qs, filters.offQ, "all_qos", "dd_no_qos", "dd_n_qos", x => x.replace("|", "/"));
+  const cdd = document.getElementById("clusterDD"), qdd = document.getElementById("qosDD");
+  cdd.innerHTML = `<button class="dd-btn ${cl.active ? "on" : ""}" data-dd="clusterDD">${esc(cl.text)}</button>`
+    + `<div class="dd-panel">${tools("cluster")}${crows}<div class="dd-note">${esc(t("dd_note"))}</div></div>`;
+  qdd.innerHTML = `<button class="dd-btn ${ql.active ? "on" : ""}" data-dd="qosDD">${esc(ql.text)}</button>`
+    + `<div class="dd-panel">${qs.length ? tools("qos") : ""}${qrows || `<div class="dd-row muted">${esc(t("dd_no_qos_list"))}</div>`}`
+    + `<div class="dd-note">${esc(t("dd_note"))}</div></div>`;
+  for (const d of [cdd, qdd]){
+    d.classList.toggle("open", ddOpen === d.id);
+    if (ddOpen !== d.id) continue;
+    // 手机上下拉框在右边时，面板会伸出屏幕：往左挪回来
+    const panel = d.querySelector(".dd-panel"), r = panel.getBoundingClientRect(), over = r.right - (document.documentElement.clientWidth - 8);
+    if (over > 0) panel.style.left = -Math.min(over, r.left - 8) + "px";
+  }
   document.getElementById("stateFilter").value = filters.state;
 }
+function filtersChanged(){
+  savePref("filters", {...filters, search: ""});
+  applyVisibility(); render();
+}
+// 全选 / 反选 / 清除：只动下拉框里列出来的（没勾的集群下面的 QoS 保持原样）
+function ddAct(scope, act){
+  const {cs, qs} = ddLists(), k = scope === "cluster" ? "offC" : "offQ", off = new Set(filters[k]);
+  for (const x of scope === "cluster" ? cs : qs){
+    if (act === "all") off.delete(x);
+    else if (act === "none") off.add(x);
+    else if (off.has(x)) off.delete(x);
+    else off.add(x);
+  }
+  filters[k] = [...off];
+  filtersChanged();
+}
+// 点名字 = 只看它（QoS：只看这个集群的这个 QoS）
+function ddOnly(kind, v){
+  const {cs} = ddLists(), c = kind === "cluster" ? v : v.split("|")[0];
+  filters.offC = cs.filter(n => n !== c);
+  if (kind === "qos"){
+    const cl = (fullData.clusters || []).find(x => x.name === c);
+    filters.offQ = ((cl && cl.qos) || []).map(q => c + "|" + q.name).filter(x => x !== v);
+  }
+  ddOpen = "";
+  filtersChanged();
+}
 document.addEventListener("click", e => {
-  const btn = e.target.closest && e.target.closest("[data-dd]");
+  const near = sel => e.target.closest && e.target.closest(sel);
+  const btn = near("[data-dd]");
   if (btn){ ddOpen = ddOpen === btn.dataset.dd ? "" : btn.dataset.dd; renderFilters(); return; }
-  const pick = e.target.closest && e.target.closest(".dd [data-pick]");
-  if (pick){ ddOpen = ""; setFilter(pick.dataset.pick, pick.dataset.v); return; }
-  if (ddOpen && !(e.target.closest && e.target.closest(".dd"))){ ddOpen = ""; renderFilters(); }
+  const act = near(".dd [data-ddact]");
+  if (act){ ddAct(act.dataset.scope, act.dataset.ddact); return; }
+  const eye = near(".dd [data-vis-to]");
+  if (eye){
+    const [cluster, qos] = eye.dataset.visCluster !== undefined ? [eye.dataset.visCluster, undefined] : eye.dataset.visQos.split("|");
+    setVisibility(cluster, qos, eye.dataset.visTo === "1"); return;
+  }
+  const pick = near(".dd [data-pick]");
+  if (pick){ ddOnly(pick.dataset.pick, pick.dataset.v); return; }
+  if (ddOpen && !near(".dd")){ ddOpen = ""; renderFilters(); }
 });
-document.addEventListener("change", async e => {
+document.addEventListener("change", e => {
   const el = e.target;
-  if (!el.matches || !el.matches("[data-vis-cluster], [data-vis-qos]")) return;
-  const [cluster, qos] = el.dataset.visCluster !== undefined ? [el.dataset.visCluster, undefined] : el.dataset.visQos.split("|");
-  // 先在本地改掉马上重画，再写 config.yaml
+  if (!el.matches || !el.matches("[data-fc], [data-fq]")) return;
+  const [k, v] = el.dataset.fc !== undefined ? ["offC", el.dataset.fc] : ["offQ", el.dataset.fq];
+  filters[k] = filters[k].filter(x => x !== v).concat(el.checked ? [] : [v]);
+  filtersChanged();
+});
+// 眼睛：config.yaml 里的 visible: false / hidden_qos。先在本地改掉马上重画，再写 config.yaml
+async function setVisibility(cluster, qos, visible){
   const c = (fullData.clusters || []).find(x => x.name === cluster);
   if (c){
-    if (qos === undefined) c.visible = el.checked;
-    else c.hidden_qos = (c.hidden_qos || []).filter(x => x !== qos).concat(el.checked ? [] : [qos]);
+    if (qos === undefined) c.visible = visible;
+    else c.hidden_qos = (c.hidden_qos || []).filter(x => x !== qos).concat(visible ? [] : [qos]);
   }
-  if (!el.checked && (filters.cluster === cluster || (filters.qos || "").startsWith(cluster + "|") && (qos === undefined || filters.qos === cluster + "|" + qos)))
-    { filters.cluster = filters.cluster === cluster ? "" : filters.cluster; filters.qos = ""; savePref("filters", {...filters, search: ""}); }
   applyVisibility(); render();
   try{
     const r = await (await fetch("api/visibility", {method: "POST", headers: {"Content-Type": "application/json"},
-                                                    body: JSON.stringify({cluster, qos, visible: el.checked})})).json();
+                                                    body: JSON.stringify({cluster, qos, visible})})).json();
     if (!r.ok) toast(t("vis_err", tr(r.error) || "?"));
   }catch(err){ toast(t("vis_err", String(err))); }
   kick();
-});
+}
 
 // 常见的"不会开始"原因的说明（其他的只显示原因码）
 const NEVER_TIP = {DependencyNeverSatisfied: "nr_dep", PartitionTimeLimit: "nr_time", PartitionNodeLimit: "nr_nodes",
@@ -2465,7 +2553,7 @@ document.getElementById("ovToggle").addEventListener("click", () => { ovCollapse
 // ---------------- 上次刷新以来结束的 job ----------------
 let doneCollapsed = loadPref("doneCollapsed", false);
 function renderDone(){
-  const cs = ((lastData && lastData.clusters) || []).filter(c => c.just_done && (!filters.cluster || c.name === filters.cluster));
+  const cs = ((lastData && lastData.clusters) || []).filter(c => c.just_done);
   const sec = document.getElementById("doneSec");
   justDone = new Set();
   const all = (lastData.clusters || []).filter(c => c.just_done);
@@ -2572,16 +2660,18 @@ function renderModel(){
   renderSuggest();
 }
 
+const mlShown = () => (mlItems || []).filter(c => isShown(c.cluster, c.qos));
 function renderRec(){
   const rec = document.getElementById("recBanner"), best = document.getElementById("mlBest");
   const m = (lastData && lastData.model) || {};
-  const ok = (mlItems || []).filter(c => c.n_seen >= 3);
+  const ok = mlShown().filter(c => c.n_seen >= 3);
   const name = c => `${esc(c.cluster)} ${esc(c.qos)}/${esc(c.partition)} ~${fmtH(c.wait[1])}${c.stale ? t("al_stale") : ""}`;
   const edit = `<button data-rec-edit>${t("rec_edit")}</button>`;
   rec.innerHTML = !m.enabled || !m.available ? ""
     : m.training && !m.meta ? `<span class="muted">${t("rec_training")}</span>`
     : !m.meta ? `${t("rec_no_model")}<button data-rec-train>${t("ml_train")}</button>`
     : !mlItems ? ""
+    : !ok.length && mlItems.length && !mlShown().length ? `<span class="muted">${t("ml_filtered_none")}</span>${edit}`
     : ok.length ? `⏱ ${t("ml_rec", t("ml_rec_form", mlForm), name(ok[0]) + `<span class="muted"> (${fmtH(ok[0].wait[0])} – ${fmtH(ok[0].wait[2])})</span>`, ok[1] ? name(ok[1]) : "")}${edit}`
     : `<span class="muted">${t("ml_rec_none")}</span>${edit}`;
   const per = [];
@@ -2596,9 +2686,11 @@ function renderSuggest(){
   if (mlErr){ el.innerHTML = `<div class="card-err">${esc(tr(mlErr))}</div>`; return; }
   if (!mlItems){ el.innerHTML = ""; return; }
   if (!mlItems.length){ el.innerHTML = `<div class="empty">${t("ml_no_fit")}</div>`; return; }
+  const items = mlShown();
+  if (!items.length){ el.innerHTML = `<div class="empty">${t("ml_filtered_none")}</div>`; return; }
   const now = Date.now();
   const at = h => { const d = new Date(now + h * 3600e3); const p = x => String(x).padStart(2, "0"); return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
-  const rows = mlItems.map((c, i) => {
+  const rows = items.map((c, i) => {
     const [w20, w50, w80] = c.wait;
     const few = c.n_seen < 3;
     return `<tr class="${i === 0 && !few ? "best" : ""}"><td>${esc(c.cluster)}${c.stale ? ` <span class="tag subfull">${t("al_stale")}</span>` : ""}</td>
@@ -2712,7 +2804,7 @@ function renderHistory(){
   document.getElementById("histToggle").textContent = histCollapsed ? t("expand") : t("collapse");
   if (histCollapsed) return;
   const csel = document.getElementById("histCluster");
-  const clusters = ((lastData && lastData.clusters) || []).map(c => c.name);
+  const clusters = ((fullData && fullData.clusters) || []).filter(c => c.visible !== false).map(c => c.name);  // 历史有自己的选择，不跟顶上的筛选
   if (hist.cluster && !clusters.includes(hist.cluster)) clusters.push(hist.cluster);
   csel.innerHTML = `<option value="">${t("all_clusters")}</option>` + clusters.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
   csel.value = hist.cluster;
@@ -3053,18 +3145,30 @@ function renderProgress(pr){
   }
 }
 
-// 隐藏的集群 / QoS（config.yaml 的 visible: false / hidden_qos）：从页面用的数据里拿掉，下拉框仍然列出全部
-let fullData = null;
+// 不显示的集群 / QoS = config.yaml 里隐藏的（visible: false / hidden_qos）+ 顶上筛选勾掉的：从页面用的数据里拿掉，
+// 下拉框仍然列出全部
+let fullData = null, hideSetC = new Set(), hideSetQ = new Set();
+const isShown = (cluster, qos) => !hideSetC.has(cluster) && !(qos && hideSetQ.has(cluster + "|" + qos));
 function applyVisibility(){
-  const d = fullData, hideC = new Set(), hideQ = new Set();
+  const d = fullData;
+  if (filters.cluster !== undefined){  // 以前存的单选集群：换成"只看它"
+    if (filters.cluster) filters.offC = (d.clusters || []).map(c => c.name).filter(n => n !== filters.cluster);
+    delete filters.cluster;
+    savePref("filters", {...filters, search: ""});
+  }
+  const hideC = new Set(filters.offC), hideQ = new Set(filters.offQ);
   for (const c of d.clusters || []){
     if (c.visible === false) hideC.add(c.name);
     for (const q of c.hidden_qos || []) hideQ.add(c.name + "|" + q);
   }
-  const clusters = (d.clusters || []).filter(c => !hideC.has(c.name)).map(c => !(c.hidden_qos || []).length ? c : {
+  const clusters = (d.clusters || []).filter(c => !hideC.has(c.name)).map(c => ({
     ...c, qos: (c.qos || []).filter(q => !hideQ.has(c.name + "|" + q.name)),
     overview: c.overview && {...c.overview, groups: (c.overview.groups || []).filter(g => !hideQ.has(c.name + "|" + g.qos))},
-  });
+  }));
+  hideSetC = hideC; hideSetQ = hideQ;
+  // 点总览里的 QoS / 分区筛出来的，如果它已经不显示了就取消
+  if (filters.qos && !isShown(...filters.qos.split("|"))) filters.qos = "";
+  if (filters.part && hideC.has(filters.part.split("|")[0])) filters.part = "";
   lastData = {...d, clusters,
               jobs: (d.jobs || []).filter(j => !hideC.has(j.cluster) && !hideQ.has(j.cluster + "|" + j.qos)),
               alerts: (d.alerts || []).filter(a => !a.cluster || !hideC.has(a.cluster))};
