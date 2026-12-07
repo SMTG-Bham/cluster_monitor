@@ -143,6 +143,21 @@ class BrowserTest(unittest.TestCase):
         self.assertIn("quota", sub)
         self.assertEqual(p.errors, [])
 
+    def test_total_ring_when_only_totals_known(self):
+        p = self.load()
+        p.js("localStorage.setItem('hpcdash.lang', JSON.stringify('en'))")
+        p.go(self.url)
+        p.wait("typeof lastData !== 'undefined' && !!lastData && !!fullData")
+        # 像 bluebear：没有 sinfo，只有 scontrol 的总数 → 我占多少（64 / 768 = 8%），其余"不知道"
+        txt = p.js("""(() => { for (const d of [lastData, fullData]) for (const c of d.clusters) if (c.name === 'demo2')
+                         for (const x of Object.values(c.overview.partitions)) { x.cpus = {total: 768}; delete x.nodes; delete x.gpus; }
+                       renderOverview();
+                       const pie = document.querySelector('[data-pie="demo2|cpu"]');
+                       return [[...pie.querySelectorAll('svg text')].map(e => e.textContent),
+                               pie.querySelectorAll('circle[stroke="var(--c-unknown)"]').length]; })()""")
+        self.assertEqual(txt, [["8%", "mine"], 1])
+        self.assertEqual(p.errors, [])
+
     def test_search_icon(self):
         p = self.load()
         is_open = "document.getElementById('srch').classList.contains('open')"

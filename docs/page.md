@@ -16,8 +16,10 @@ to each heading switches that section to the tables (remembered per browser). Ho
     higher-priority queued jobs.
 
   The percentage in the middle is "in use" out of what can be used (red left out), and stays at 99% or below while
-  anything is idle. On clusters that hide node usage (no `sinfo`), the ring is your per-user quota in that QoS
-  instead: green = running, yellow = queued (faint = the same QoS in other partitions), grey = quota still free.
+  anything is idle. On clusters that hide node usage (no `sinfo`) the ring uses the partition's total from
+  `scontrol` (cores, or cards for GPU partitions): green = yours, dark blue = unknown (used by others or idle), and the
+  centre is your share. Without even a total, it shows your per-user quota in that QoS: green = running, yellow =
+  queued (faint = the same QoS in other partitions), grey = quota still free.
 
   For Slurm clusters that show other users' jobs, a **position** strip per partition (where your queued jobs stand)
   over a histogram of other users' priorities.

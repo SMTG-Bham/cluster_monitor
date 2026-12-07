@@ -220,6 +220,10 @@ class Slurm(Scheduler):
                 "deny_qos": [] if kv.get("DenyQos", "") in ("", "(null)") else kv["DenyQos"].split(","),
                 "part_qos": "" if kv.get("QoS", "N/A") == "N/A" else kv["QoS"],
             }
+            # GPU 总数（TRES=...,gres/gpu=44）：不让用 sinfo 的集群（bluebear）只有这个；有 sinfo 每节点数据时下面会覆盖
+            m = re.search(r"(?:^|,)gres/gpu=(\d+)", kv.get("TRES", ""))
+            if m and int(m.group(1)):
+                rows[name]["gpus"] = {"total": int(m.group(1))}
         for line in sections.get("PART", []):
             parts = line.split("|")
             if len(parts) != 5:
