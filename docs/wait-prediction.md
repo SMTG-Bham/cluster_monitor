@@ -77,9 +77,10 @@ gaps before the nodes are needed by higher-priority jobs. It is not a controlled
 limits were often submitted at different times), so treat it as a hint.
 
 The gold part of each ring fills clockwise; one cycle takes longer the more jobs would be ahead of a job submitted
-now (from `sprio`). On clusters where your priority is so low that backfill never reaches your jobs, a shorter time
-limit won't help. When the jobs ahead of you in one partition alone already outnumber what backfill looks at per cycle
-(`sdiag`), the position strip says so in red, and adds when waiting doesn't raise priority on that cluster (age weight 0).
+now (from `sprio`). The card's last line says what decides the queue order, e.g. `queue order: fairshare only` or
+`queue order: fairshare 77% · time queued 15%`: how much each part of the priority actually differs between the jobs
+queued now (from `sprio`), or the configured weights when other users' jobs aren't visible. When it is fairshare only,
+waiting doesn't move you up; only your recent usage decaying does.
 
 `sbatch --test-only` is not used to suggest a time limit: on the clusters we checked it gave the same start for 30 min
 and 47 h, so it doesn't seem to model backfill.

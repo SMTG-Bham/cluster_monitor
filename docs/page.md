@@ -15,6 +15,9 @@ to each heading switches that section to the tables (remembered per browser). Ho
   - red = unusable: down, drained, in maintenance or a reservation, or idle that Slurm has set aside for
     higher-priority queued jobs.
 
+  The percentage in the middle is "in use" out of what can be used (red left out), and stays at 99% or below while
+  anything is idle.
+
   For Slurm clusters that show other users' jobs, a **position** strip per partition (where your queued jobs stand)
   over a histogram of other users' priorities.
 - Wait prediction: what the page predicted for each job vs how long it actually waited.

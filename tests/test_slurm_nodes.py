@@ -69,6 +69,11 @@ class NewJobRankTest(unittest.TestCase):
         self.assertEqual(nj["cpu"], {"priority": 2400, "ahead": 2})     # 2500 − 排队时长 100；bob 5000、carol 3000 在前
         # gpu 没有我的 job：我的 fairshare 1500 + 别人除 fairshare / 排队时长以外的中位数（100 + 800 = 900）
         self.assertEqual(nj["gpu"], {"priority": 2400, "ahead": 1})
+        # 排队实际看什么：别人的 job 之间 fairshare 差 4000 / 2000 / 100 / 3000，QoS 只差 800 / 700，其余一样
+        ob = slurm.parse_fairshare(self.sections(), jobs)["order_by"]
+        self.assertEqual(ob[0][0], "fairshare")
+        self.assertGreater(ob[0][1], 0.9)
+        self.assertEqual({k for k, _ in ob}, {"fairshare", "qos"})
 
     def test_without_my_jobs_uses_sshare(self):
         nj = slurm.parse_fairshare(self.sections(mine_pending=False), {})["new_job"]

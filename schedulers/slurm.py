@@ -638,7 +638,20 @@ def parse_fairshare(sections, jobs):
         rest = sorted(r["priority"] - r["fairshare"] - r["age"] for r in rs if r["user"] not in me)
         est = max(mine_p) if mine_p else my_fs + (rest[len(rest) // 2] if rest else 0)
         new_job[p] = {"priority": est, "ahead": bisect_left(queue.get(p, []), (-est,))}
-    return {"accounts": accounts, "weights": weights, "sees_others": bool(users),
+    # 排队实际看什么：排队中参与排序的别人的 job 之间，每一项分数差多少（标准差），占各项之和的比例。
+    # 比配置的权重准：比如大家的 QoS 分都一样时，QoS 权重再大也不影响谁先谁后。job 太少时给 None（网页上退回按权重）
+    pool = [r for r in rows if r["user"] not in me and r["jobid"] not in idle]
+    order_by = None
+    if len(pool) >= 3:   # 看不到别人 job 的集群（只有自己的）不算：自己 job 之间的差别说明不了排队
+        sd = {}
+        for k in PRIO_FACTORS:
+            v = [r[k] for r in pool]
+            m = sum(v) / len(v)
+            sd[k] = (sum((x - m) ** 2 for x in v) / len(v)) ** 0.5
+        tot = sum(sd.values())
+        if tot > 0:
+            order_by = sorted(([k, round(x / tot, 3)] for k, x in sd.items() if x > 0), key=lambda kv: -kv[1])
+    return {"accounts": accounts, "weights": weights, "sees_others": bool(users), "order_by": order_by,
             "users": {"with_pending": len(users), "higher_fairshare": sum(v > my_fs for v in users.values()),
                       "my_fairshare_points": my_fs},
             "partitions": parts, "jobs": out, "new_job": new_job,

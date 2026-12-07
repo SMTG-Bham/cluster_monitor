@@ -121,13 +121,14 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(p.js("getComputedStyle(document.querySelector('.gshrink')).animationName"), "greenShrink")
         self.assertEqual(p.errors, [])
 
-    def test_backfill_out_of_reach_note(self):
+    def test_queue_order_line(self):
         p = self.load()
-        self.assertEqual(p.js("document.querySelectorAll('.rk-bf').length"), 0)   # sdiag：回填每轮看 120 个，前面只有 2 个
-        # 假装回填每轮只看 1 个：demo 的 cpu 里我前面有 2 个 → 说明轮不到
-        n = p.js("""(() => { for (const d of [lastData, fullData]) d.clusters.forEach(c => c.sched_stats = {bf_depth: 1, queue_len: 9});
-                     renderOverview(); return document.querySelectorAll('.rk-bf').length; })()""")
-        self.assertGreaterEqual(n, 1)
+        p.js("localStorage.setItem('hpcdash.lang', JSON.stringify('en'))")
+        p.go(self.url)
+        p.wait("typeof lastData !== 'undefined' && !!lastData && !!fullData")
+        # demo：别人排队的 job 之间主要差在 fairshare（4000 / 2000 / 100 / 3000），QoS 差一点（800 / 700）
+        foot = p.js("[...document.querySelectorAll('#ovGrid .card-foot')].map(e => e.textContent).join('|')")
+        self.assertIn("queue order: fairshare only", foot)
         self.assertEqual(p.errors, [])
 
     def test_search_icon(self):
