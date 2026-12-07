@@ -257,7 +257,8 @@ def acct_state(rec, h_rt):
         return "FAILED"
     if not started:
         return "CANCELLED"  # 排队时被删掉了
-    if h_rt and wall >= h_rt - 5 and (exit_status or failed):
+    # 到时限被杀：SGE 记的 ru_wallclock 常比 h_rt 少一两分钟（86400 的时限记成 86290），留 5 分钟 / 0.5% 的余量
+    if h_rt and wall >= h_rt - max(300, 0.005 * h_rt) and (exit_status or failed):
         return "TIMEOUT"
     if exit_status == 0 and failed == 0:
         return "COMPLETED"

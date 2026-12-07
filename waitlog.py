@@ -150,6 +150,24 @@ class WaitLog:
         except OSError:
             pass
 
+    def fix_sge_timeouts(self, clusters):
+        """以前的 SGE 解析把"跑到时限被杀"记成了 CANCELLED（ru_wallclock 比 h_rt 少一两分钟，没够上 TIMEOUT 的判断）。
+        已经存下来的记录在这里改过来（只改 clusters 里的 SGE 集群：Slurm 自己会标 TIMEOUT，它说 CANCELLED 就真是取消）：
+        CANCELLED、真的跑过、用时离时限不到 5 分钟 / 0.5% 的 → TIMEOUT。可以重复执行，返回改了几条"""
+        fixed = []
+        with self.lock:
+            for key, r in self.rows.items():
+                if r.get("cluster") not in clusters or not (r.get("state") or "").upper().startswith("CANCELLED"):
+                    continue
+                s, e, lim = parse_ts(r.get("start")), parse_ts(r.get("end")), to_float(r.get("time_limit_h"))
+                if s and e and lim and e > s and (e - s).total_seconds() >= lim * 3600 - max(300, 0.005 * lim * 3600):
+                    r["state"] = "TIMEOUT"
+                    fixed.append(key)
+            if fixed:
+                self._write_jobs(fixed)
+                self.version += 1
+        return len(fixed)
+
     def _import_csv(self):
         """第一次用 SQLite：把已有的 CSV 导进去（CSV 原样留着）"""
         n = {}

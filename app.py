@@ -280,6 +280,12 @@ class Backend:
         self.waitlog_full = None  # 超过 waitlog_max_mb 时：{"size_mb", "limit_mb"}，不再写入
         if config.get("waitlog", True):
             self.waitlog = waitlog.WaitLog(self.waitlog_dir, sqlite=self.use_sqlite)
+            # 旧的 SGE 记录里"跑到时限被杀"被记成了 CANCELLED：改成 TIMEOUT（可以重复执行，改过的不会再动）
+            sge_names = {c.get("name") for c in config.get("clusters", []) if c.get("scheduler") == "sge"}
+            if sge_names:
+                n = self.waitlog.fix_sge_timeouts(sge_names)
+                if n:
+                    print(f"waitlog: {n} SGE jobs that ran to their time limit: CANCELLED -> TIMEOUT", flush=True)
             self.check_waitlog_size()
         # 排队等待预测（predictor.py）：用 waitlog 训练，网页上点按钮训练 / 更新
         self.predictor = None
