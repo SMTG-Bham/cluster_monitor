@@ -366,6 +366,8 @@
   @keyframes goldPulse2{50%{opacity:.35;}}
   #pieZoom .gfill{animation:goldFill var(--dur,4s) cubic-bezier(.4,0,.2,1) infinite;}
   #pieZoom h4{margin:0 0 6px;font-size:13px;}
+  #pieZoom .zx{font-size:12px;color:var(--muted);margin:6px 0 2px;line-height:1.6;max-width:420px;}
+  #pieZoom .zx .wbl-best{color:var(--text);font-weight:600;}
   #pieZoom .zr{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:4px 0;}
   #pieZoom table{width:auto;font-size:12px;} #pieZoom td{padding:2px 8px 2px 0;border:none;}
   #pieZoom td.n{text-align:right;font-variant-numeric:tabular-nums;}
@@ -720,7 +722,8 @@ const I18N = {
     ml_nodes: "节点", ml_time: "时长 (h)", ml_go: "预测交到哪里", ml_form_hint: "按当前（最近一次刷新）的排队状态预测，列出能放下这个 job 的 QoS + 分区",
     th_ml_wait: "预计排队", th_ml_start: "预计开始", th_ml_pd: "现在排队", th_ml_mine: "我的 运行/排队", th_ml_n: "历史数据",
     ml_few: "数据少", ml_best: "推荐", ml_no_fit: "没有能放下这个 job 的 QoS + 分区（看看 GPU / 时长 / 核数）",
-    ml_rec: (form, best, next) => `现在交一个 ${form} 的 job，等待最短：<b>${best}</b>${next ? `，其次 ${next}` : ""}`,
+    ml_rec: (form, best) => `最快（${form}）：<b>${best}</b>`,
+    ml_rec_tip: (a, b, next) => `现在交这样一个 job，可能等 ${a} – ${b}（q20–q80，粗估）${next ? `\n其次：${next}` : ""}`,
     ml_rec_form: f => `${f.cpus} 核${f.gpus ? ` · ${f.gpus} GPU` : ""}${f.nodes > 1 ? ` · ${f.nodes} 节点` : ""} · ${f.time_h}h`,
     ml_best_title: "各集群最快：",
     rec_edit: "改参数", rec_training: "⏱ 正在训练排队预测模型（几秒）…",
@@ -765,8 +768,8 @@ const I18N = {
     c_part_tip: (p, a, i, o, tot, unit) => `${p}：${unit} ${a} 在用 · ${i} 空闲 · ${o} 宕机/维护 · 共 ${tot}`,
     c_queued: n => `全集群排队 ${n}`, c_mine: (r, p) => `我的 ${r} 跑 / ${p} 排`, c_wait: w => `预计等 ${w}`,
     c_no_nodes: "看不到节点占用", c_nodes: "节点", c_cpus: "CPU",
-    c_rank_head: "排位：按优先级排的队伍里你在第几（左边先开始）",
-    rk_front: "← 先开始", rk_back: "后开始 →",
+    c_rank_head: "排位（按优先级，左边先开始；鼠标停在分区名上看详情）",
+
     rk_line: (a, u, p, m) => `前面还有 ${a} 个 job（${u} 个用户）· 你的优先级 ${p}，别人的中位数 ${m}`,
     rk_worst: h => `最坏估计：约 ${h} 内开始`,
     rk_ax_tip: "刻度 = 最坏估计（粗估）：排到这个位置的 job 最晚多久开始。假设前面的 job 都跑满申请的 walltime、严格按优先级一个个开始；在跑的也跑到 walltime。实际一般早得多（job 大多提前结束、backfill 会让小 job 插空），但之后新来的高优先级 job 也可能插到你前面。刻度按对数取（1h、2h、6h、12h、1d、2d、4d、1w ……）",
@@ -776,8 +779,9 @@ const I18N = {
     c_run_tip: (p, n) => `${p}：你有 ${n} 个 job 正在跑`, c_queue_tip: (p, q) => `${p}：别人排队的 job ${q} 个`,
     c_run_only: (n, q) => `${n} 个在跑，没有排队` + (q ? `（别人排队 ${q} 个）` : ""),
     c_leg_run: "我在跑的", c_leg_mine: "我排队的", c_leg_others: "别人排队的",
-    g_running: "在跑（淡色 = 到时限还剩）", g_pending: "预计开始 q20–q80（竖线 = 中位数，淡色 = 跑完的时间）",
-    g_dep: "等依赖（虚线）", g_held: "被挂起（release 就能跑）", g_never: "不会开始", g_now: "现在", g_more: n => `还有 ${n} 组没画，点“详细数据”看全部`,
+    g_running: "在跑", g_running_tip: "淡色 = 到时限还剩的时间", g_pending: "预计开始", g_pending_tip: "q20–q80 的范围，竖线 = 中位数，淡色 = 跑完的时间",
+    g_dep: "等依赖", g_dep_tip: "虚线框：等前面的 job 跑完", g_held: "被挂起", g_held_tip: "release 就能跑", g_never: "不会开始",
+    g_stuck: (g, n) => `另有 ${g} 组只剩被挂起 / 不会开始的 job（${n} 个）没画，点“详细数据”看`, g_now: "现在", g_more: n => `还有 ${n} 组没画，点“详细数据”看全部`,
     g_none: "没有符合筛选的在跑 / 排队的 job", g_click: "点一行跳到表格里",
     g_tip_run: (id, s, l) => `#${id} 在跑：${s} 开始，时限 ${l}`,
     g_tip_pd: (id, a, m, b) => `#${id} 预计开始 ${m}（多半在 ${a} – ${b}）`,
@@ -968,7 +972,8 @@ const I18N = {
     ml_nodes: "Nodes", ml_time: "Time (h)", ml_go: "Where to submit", ml_form_hint: "Uses the current (latest refresh) queue state; lists every QoS + partition that fits this job",
     th_ml_wait: "Expected wait", th_ml_start: "Expected start", th_ml_pd: "Pending now", th_ml_mine: "Mine run/pend", th_ml_n: "History",
     ml_few: "little data", ml_best: "best", ml_no_fit: "No QoS + partition fits this job (check GPUs / time / cores)",
-    ml_rec: (form, best, next) => `Shortest wait for a ${form} job right now: <b>${best}</b>${next ? `, then ${next}` : ""}`,
+    ml_rec: (form, best) => `Fastest (${form}): <b>${best}</b>`,
+    ml_rec_tip: (a, b, next) => `Submitted now, such a job might wait ${a} – ${b} (q20–q80, rough)${next ? `\nNext: ${next}` : ""}`,
     ml_rec_form: f => `${f.cpus} cores${f.gpus ? ` · ${f.gpus} GPU` : ""}${f.nodes > 1 ? ` · ${f.nodes} nodes` : ""} · ${f.time_h}h`,
     ml_best_title: "Fastest per cluster:",
     rec_edit: "Change", rec_training: "⏱ Training the wait-prediction model (a few seconds)…",
@@ -1013,8 +1018,8 @@ const I18N = {
     c_part_tip: (p, a, i, o, tot, unit) => `${p}: ${unit} ${a} allocated · ${i} idle · ${o} down/drained · ${tot} total`,
     c_queued: n => `${n} queued (all users)`, c_mine: (r, p) => `mine ${r} run / ${p} queued`, c_wait: w => `wait ~${w}`,
     c_no_nodes: "node usage not visible", c_nodes: "nodes", c_cpus: "CPUs",
-    c_rank_head: "Position: where your jobs stand in the priority-ordered queue (left starts first)",
-    rk_front: "← starts first", rk_back: "starts later →",
+    c_rank_head: "Position (by priority, left starts first; hover a partition name for details)",
+
     rk_line: (a, u, p, m) => `${a} jobs ahead (${u} users) · your priority ${p}, others' median ${m}`,
     rk_worst: h => `Worst case: starts within about ${h}`,
     rk_ax_tip: "Scale = worst-case estimate (rough): how long until a job at this position starts at the latest, assuming every job ahead runs its full requested walltime and they start strictly in priority order, and running jobs also run to their walltime. Usually much sooner (most jobs end early, backfill lets small jobs fill gaps), but new higher-priority jobs can still get ahead of you. Ticks are log-spaced (1h, 2h, 6h, 12h, 1d, 2d, 4d, 1w ...)",
@@ -1024,8 +1029,9 @@ const I18N = {
     c_run_tip: (p, n) => `${p}: ${n} of your jobs running`, c_queue_tip: (p, q) => `${p}: ${q} jobs of other users queued`,
     c_run_only: (n, q) => `${n} running, none queued` + (q ? ` (${q} queued by others)` : ""),
     c_leg_run: "mine running", c_leg_mine: "mine queued", c_leg_others: "others queued",
-    g_running: "running (faded = left until time limit)", g_pending: "predicted start q20–q80 (tick = median, faded = run time)",
-    g_dep: "waiting on deps (dashed)", g_held: "held (release to run)", g_never: "won't start", g_now: "now", g_more: n => `${n} more groups not drawn; see Details`,
+    g_running: "running", g_running_tip: "faded = time left until the time limit", g_pending: "predicted start", g_pending_tip: "q20–q80 range, tick = median, faded = run time",
+    g_dep: "waiting on deps", g_dep_tip: "dashed box: waiting for earlier jobs to finish", g_held: "held", g_held_tip: "release to run", g_never: "won't start",
+    g_stuck: (g, n) => `${g} more groups with only held / won't-start jobs (${n}) not drawn; see Details`, g_now: "now", g_more: n => `${n} more groups not drawn; see Details`,
     g_none: "No running / queued jobs match the filters", g_click: "Click a row to jump to it in the table",
     g_tip_run: (id, s, l) => `#${id} running: started ${s}, limit ${l}`,
     g_tip_pd: (id, a, m, b) => `#${id} predicted start ${m} (likely ${a} – ${b})`,
@@ -1239,7 +1245,7 @@ const fmtMs = ms => { const d = new Date(ms); return `${pad2(d.getMonth() + 1)}-
 // Slurm 时长 [D-][HH:]MM:SS -> 小时
 const durH = s => { const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(s || ""); return m ? (+(m[1] || 0)) * 24 + (+(m[2] || 0)) + (+m[3]) / 60 + (+m[4]) / 3600 : null; };
 const vizWidth = el => Math.max(360, (el.clientWidth || 900) - 24);
-const legend = items => `<div class="legend">${items.map(([cls, style, label]) => `<span><i class="${cls}" style="${style}"></i>${esc(label)}</span>`).join("")}</div>`;
+const legend = items => `<div class="legend">${items.map(([cls, style, label, tipS]) => `<span${tipS ? tip(tipS) : ""}><i class="${cls}" style="${style}"></i>${esc(label)}</span>`).join("")}</div>`;
 const svg = (w, h, inner, fluid) => `<svg ${fluid ? `viewBox="0 0 ${w} ${h}" width="100%"` : `width="${w}" height="${h}"`} xmlns="http://www.w3.org/2000/svg">${inner}</svg>`;
 // 时间轴刻度：按范围挑间隔，00:00 标日期
 function timeTicks(t0, t1, x, y, labelY){
@@ -1312,9 +1318,10 @@ function showZoom(key, rect, pinned){
       + `<div>${r.label ? `<b>${esc(r.label)}</b> ` : ""}<span class="muted">${n.total} ${esc(z.unit)}</span>${tbl}</div></div>`;
   }).join("");
   zoomEl.innerHTML = `<h4>${esc(z.title)}</h4>${body}`
+    + (z.extra ? `<div class="zx">${z.extra}</div>` : "")
     + (z.rings.length > 1 ? `<div class="note2">${esc(t("z_types"))}${z.pendAny ? " · " + esc(t("z_pend_any", z.pendAny)) : ""}</div>` : "")
     + (z.fill ? `<div class="note2">${esc(z.fill.fillTip)}</div>` : "")
-    + `<div class="note2">${esc(t("z_exact"))}</div>`;
+    + (z.rings.length ? `<div class="note2">${esc(t("z_exact"))}</div>` : "");
   zoomEl.classList.toggle("pinned", !!pinned);
   zoomEl.style.display = "block";
   const w = zoomEl.offsetWidth, h = zoomEl.offsetHeight;
@@ -1512,9 +1519,6 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     const pd = a.p - a.d - a.h - a.nv;
     const jobLine = `${t("c_mine", `<span class="n-r">${a.r}</span>`, `<span class="${pd ? "n-pd" : ""}">${pd}</span>`)}`
       + (a.d ? ` · <span class="dep-n">${esc(t("n_dep", a.d))}</span>` : "") + stuckTags(a.h, a.nv).replace(/ <span/g, " · <span");
-    const bits = [];
-    if (p.all_pending !== undefined && p.all_pending !== null && !c.load_private) bits.push(t("c_queued", p.all_pending));
-    if (a.ml) bits.push(t("c_wait", fmtH(a.ml.wait[1])));
     let pie, useLine = "", hrLine = "", nameTip = "", hcol = "";
     if (h){
       anyGold = anyGold || h.gold;
@@ -1583,10 +1587,17 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       return `<div class="sm"${tip(t("c_wbl_tip") + "\n\n" + detail)}>${esc(t("c_wbl_head"))}${items.join(" · ")}</div>`;
     })();
     const pkey = c.name + "|" + name, folded = !shownOf(name);
+    // 旁边只留两行（额度、我的 job + 预计等）；占用明细、全集群排队、过去按时限的等待放进点一下圆环弹出的放大图
+    const queuedBit = p.all_pending !== undefined && p.all_pending !== null && !c.load_private ? t("c_queued", p.all_pending) : "";
+    const extra = useLine + (queuedBit ? `<div class="sm">${esc(queuedBit)}</div>` : "") + wblLine;
+    if (!pieZoom[zkey]) pieZoom[zkey] = {title: `${c.name} · ${name}`, unit: unitLabel, hcol, rings: []};
+    pieZoom[zkey].extra = extra;
+    if (!pie.startsWith('<span class="pie-ring"')) pie = `<span class="pie-ring" data-zoom="${esc(zkey)}">${pie}</span>`;
+    const waitBit = a.ml ? ` · ${esc(t("c_wait", fmtH(a.ml.wait[1])))}` : "";
     return `<div class="pie" draggable="true" data-pie="${esc(pkey)}">`
       + `<button class="pie-mv" data-pie-move="${esc(pkey)}" data-to="${folded ? "show" : "fold"}" title="${esc(t(folded ? "pie_to_show" : "pie_to_fold"))}">${folded ? "↑" : "↓"}</button>`
-      + `${pie}<div class="pt"><div><b class="pn"${hcol ? ` style="color:${hcol}"` : ""}${nameTip ? tip(nameTip) : ""}>${esc(name)}</b></div>${hrLine}<div class="sm">${jobLine}</div>${useLine}`
-      + `${bits.length ? `<div class="sm">${esc(bits.join(" · "))}</div>` : ""}${wblLine}</div></div>`;
+      + `${pie}<div class="pt"><div><b class="pn"${hcol ? ` style="color:${hcol}"` : ""}${nameTip ? tip(nameTip) : ""}>${esc(name)}</b></div>${hrLine}<div class="sm">${jobLine}${waitBit}</div>`
+      + `</div></div>`;
   });
   const isUsed = names.map(shownOf);
   const moreKey = c.name + "|\u0002pies", moreOpen = treeIsOpen(moreKey, false), nMore = isUsed.filter(x => !x).length;
@@ -1618,9 +1629,9 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       const wh = r && st.worst_h ? st.worst_h[Math.min(r.best.ahead, st.worst_h.length - 1)] : null;
       const line = r && st.competing ? t("rk_line", r.best.ahead, r.best.users_ahead, kFmt(r.lo) + (kFmt(r.hi) !== kFmt(r.lo) ? "–" + kFmt(r.hi) : ""), kFmt(st.median))
         : r ? t("rank_alone", pn, r.n) : t("c_run_only", nr, st.competing || 0);
-      return `<div class="rk"><div class="rk-h"><b>${esc(pn)}</b>${pos}<span class="muted">${esc(t("c_mine", a ? a.r : nr, a ? a.p - a.d - a.h - a.nv : r ? r.n : 0))}</span></div>`
-        + bar + ax + (q ? `<div class="rk-ends"><span>${esc(t("rk_front"))}</span><span>${esc(t("rk_back"))}</span></div>` : "")
-        + `<div class="rk-line">${esc(line)}${wh !== null ? ` · <span${tip(t("rk_ax_tip"))}>${esc(t("rk_worst", wcFmt(wh)))}</span>` : ""}</div></div>`;
+      const full = line + (wh !== null ? " · " + t("rk_worst", wcFmt(wh)) + "\n" + t("rk_ax_tip") : "");
+      return `<div class="rk"><div class="rk-h"${tip(full)}><b>${esc(pn)}</b>${pos}<span class="muted">${esc(t("c_mine", a ? a.r : nr, a ? a.p - a.d - a.h - a.nv : r ? r.n : 0))}</span></div>`
+        + bar + ax + `</div>`;
     });
     out += `<div class="sub">${esc(t("c_rank_head"))}</div>` + rows.join("")
       + legend([["", "background:var(--ok)", t("c_leg_run")], ["", "background:var(--warn)", t("c_leg_mine")], ["", "background:var(--rk-others)", t("c_leg_others")]]);
@@ -1668,7 +1679,14 @@ function renderGantt(groups){
     rows.push({g, run, pend, live, est, key});
   }
   rows.sort((a, b) => a.key - b.key);
-  if (!rows.length){ wrap.innerHTML = `<div class="empty">${t("g_none")}</div>`; return; }
+  // 只剩被挂起 / 不会开始的组（没有在跑、也没有正常排队的）：一整排满宽的横条没什么信息，不画，底下一行汇总
+  const stuckRows = rows.filter(r => !r.run.length && !r.live.length);
+  const stuckN = stuckRows.reduce((a, r) => a + r.pend.reduce((b, j) => b + nT(j), 0), 0);
+  const stuckBy = {};
+  for (const r of stuckRows) for (const j of r.pend) stuckBy[j.cluster] = (stuckBy[j.cluster] || 0) + nT(j);
+  const stuckLine = stuckRows.length ? `<div class="more"${tip(Object.entries(stuckBy).map(([k, v]) => `${k} ${v}`).join(" · "))}>${esc(t("g_stuck", stuckRows.length, stuckN))}</div>` : "";
+  rows.splice(0, rows.length, ...rows.filter(r => r.run.length || r.live.length));
+  if (!rows.length){ wrap.innerHTML = stuckLine || `<div class="empty">${t("g_none")}</div>`; return; }
   const MAX = 80, shown = rows.slice(0, MAX);
   // 每个在跑的 job（array 的每个 task）一条细道，排队的（不管有没有预测）在最下面一道，
   // 不然同时开始的 task 会叠成一条，排队的没有预测就看不到
@@ -1738,10 +1756,10 @@ function renderGantt(groups){
   });
   const xn = x(now);
   b += `<line x1="${xn}" x2="${xn}" y1="-18" y2="${H}" stroke="var(--text)" stroke-dasharray="3 3"/><text x="${xn + 4}" y="-18" style="fill:var(--text)">${esc(t("g_now"))}</text>`;
-  wrap.innerHTML = legend([["", "background:var(--ok)", t("g_running")], ["", "background:var(--warn);opacity:.5", t("g_pending")],
-                           ["", "border:1px dashed var(--warn)", t("g_dep")], ["", "background:var(--held);opacity:.6", t("g_held")],
+  wrap.innerHTML = legend([["", "background:var(--ok)", t("g_running"), t("g_running_tip")], ["", "background:var(--warn);opacity:.5", t("g_pending"), t("g_pending_tip")],
+                           ["", "border:1px dashed var(--warn)", t("g_dep"), t("g_dep_tip")], ["", "background:var(--held);opacity:.6", t("g_held"), t("g_held_tip")],
                            ["", "background:var(--bad);opacity:.6", t("g_never")]])
-    + `<div style="padding-top:28px">${svg(W, H + 4, b)}</div>` + (rows.length > MAX ? `<div class="more">${esc(t("g_more", rows.length - MAX))}</div>` : "");
+    + `<div style="padding-top:28px">${svg(W, H + 4, b)}</div>` + (rows.length > MAX ? `<div class="more">${esc(t("g_more", rows.length - MAX))}</div>` : "") + stuckLine;
 }
 
 // ---- ⑥ 排队预测：预测 vs 实际 ----
@@ -2824,7 +2842,8 @@ function renderRec(){
     : !m.meta ? `${t("rec_no_model")}<button data-rec-train>${t("ml_train")}</button>`
     : !mlItems ? ""
     : !ok.length && mlItems.length && !mlShown().length ? `<span class="muted">${t("ml_filtered_none")}</span>${edit}`
-    : ok.length ? `⏱ ${t("ml_rec", t("ml_rec_form", mlForm), name(ok[0]) + `<span class="muted"> (${fmtH(ok[0].wait[0])} – ${fmtH(ok[0].wait[2])})</span>`, ok[1] ? name(ok[1]) : "")}${edit}`
+    // 只留最快的一个；区间和"其次"放进提示
+    : ok.length ? `<span${tip(t("ml_rec_tip", fmtH(ok[0].wait[0]), fmtH(ok[0].wait[2]), ok[1] ? `${ok[1].cluster} ${ok[1].qos}/${ok[1].partition} ~${fmtH(ok[1].wait[1])}` : ""))}>⏱ ${t("ml_rec", t("ml_rec_form", mlForm), name(ok[0]))}</span>${edit}`
     : `<span class="muted">${t("ml_rec_none")}</span>${edit}`;
   const per = [];
   for (const c of ok) if (!per.some(x => x.cluster === c.cluster)) per.push(c);
