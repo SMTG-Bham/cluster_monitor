@@ -113,11 +113,10 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(p.js("getComputedStyle(document.querySelector('.gfill')).animationName"), "goldFill")
         self.assertFalse(p.js("!!document.querySelector('.viz .blink')"))
         # 绿色（我在跑的）按 job 分段，粗细 = 剩余时间：1001 跑了 1h / 48h，几乎满粗（11 × 0.997）
-        w = p.js("""(() => { const g = [...document.querySelectorAll('#ovGrid [data-pie="demo|cpu"] circle')]
-                       .filter(c => c.getAttribute('stroke') === 'var(--ok)' && c.classList.contains('gshrink'));
-                     return g.map(c => parseFloat(getComputedStyle(c).strokeWidth)); })()""")
+        w = p.js("""(() => { const g = [...document.querySelectorAll('#ovGrid [data-pie="demo|cpu"] .gshrink')];
+                     return g.map(c => parseFloat(getComputedStyle(c).getPropertyValue('--w1'))); })()""")
         self.assertEqual(len(w), 1)
-        self.assertAlmostEqual(w[0], 10.97, places=1)
+        self.assertAlmostEqual(w[0], 10.97, places=1)   # 径向：动画从满粗缩到这个粗细
         self.assertEqual(p.js("getComputedStyle(document.querySelector('.gshrink')).animationName"), "greenShrink")
         self.assertEqual(p.errors, [])
 
@@ -129,6 +128,19 @@ class BrowserTest(unittest.TestCase):
         # demo：别人排队的 job 之间主要差在 fairshare（4000 / 2000 / 100 / 3000），QoS 差一点（800 / 700）
         foot = p.js("[...document.querySelectorAll('#ovGrid .card-foot')].map(e => e.textContent).join('|')")
         self.assertIn("queue order: fairshare only", foot)
+        self.assertEqual(p.errors, [])
+
+    def test_quota_ring_without_node_info(self):
+        p = self.load()
+        p.js("localStorage.setItem('hpcdash.lang', JSON.stringify('en'))")
+        p.go(self.url)
+        p.wait("typeof lastData !== 'undefined' && !!lastData && !!fullData")
+        # 假装 demo2 看不到节点（像 bluebear 不让用 sinfo）：cpu 分区画额度圆环（QoS normal 每人 cpu=512）
+        sub = p.js("""(() => { for (const d of [lastData, fullData]) for (const c of d.clusters) if (c.name === 'demo2')
+                         for (const x of Object.values(c.overview.partitions)) { delete x.cpus; delete x.nodes; delete x.gpus; }
+                       renderOverview();
+                       return [...document.querySelectorAll('[data-pie="demo2|cpu"] svg text')].map(e => e.textContent); })()""")
+        self.assertIn("quota", sub)
         self.assertEqual(p.errors, [])
 
     def test_search_icon(self):

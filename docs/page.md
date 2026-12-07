@@ -8,7 +8,7 @@ The QoS cards, Wait prediction, Jobs and Wait history sections show charts by de
 to each heading switches that section to the tables (remembered per browser). Hover any mark for its numbers.
 - QoS cards: node usage per partition with your counts and the expected wait. Each ring, clockwise from 12 o'clock:
   - green = your running jobs: one segment per job, thinner = less of its time limit left (on a log scale, so a job
-    about to end is still visible), each segment shrinking back to the part left and springing out again;
+    about to end is still visible); each segment keeps shrinking in width to that and back;
   - gold = idle and within your limits: it keeps filling clockwise, and the slower it fills, the more jobs would be
     ahead of a job you submit now;
   - grey = idle but beyond your limits; blue = other users;
@@ -16,7 +16,8 @@ to each heading switches that section to the tables (remembered per browser). Ho
     higher-priority queued jobs.
 
   The percentage in the middle is "in use" out of what can be used (red left out), and stays at 99% or below while
-  anything is idle.
+  anything is idle. On clusters that hide node usage (no `sinfo`), the ring is your per-user quota in that QoS
+  instead: green = running, yellow = queued (faint = the same QoS in other partitions), grey = quota still free.
 
   For Slurm clusters that show other users' jobs, a **position** strip per partition (where your queued jobs stand)
   over a histogram of other users' priorities.

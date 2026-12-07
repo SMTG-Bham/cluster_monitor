@@ -384,8 +384,8 @@
   /* 金色 = 空着、我现在交就能用上：顺时针一圈圈往里填，一轮的时间（--dur）跟着"新交一个 job 前面排着几个"走 */
   @keyframes goldFill{0%{stroke-dasharray:0 var(--cc);} 55%,85%{stroke-dasharray:var(--len) var(--cc);opacity:1;} 100%{stroke-dasharray:var(--len) var(--cc);opacity:0;}}
   .viz .gfill{animation:goldFill var(--dur,4s) cubic-bezier(.4,0,.2,1) infinite;}
-  /* 绿色 = 我在跑的：每个 job 一段，周期性地往回缩到"还剩的比例"那么长再弹回（快跑完的缩得最多） */
-  @keyframes greenShrink{0%,15%{stroke-dasharray:var(--len) var(--cc);} 65%,90%{stroke-dasharray:var(--len2) var(--cc);} 100%{stroke-dasharray:var(--len) var(--cc);}}
+  /* 绿色 = 我在跑的：每个 job 一段，周期性地从满粗缩到"还剩的时间"那么粗再弹回（径向，快跑完的缩得最细） */
+  @keyframes greenShrink{0%,15%{stroke-width:var(--w0);} 65%,90%{stroke-width:var(--w1);} 100%{stroke-width:var(--w0);}}
   .viz .gshrink, #pieZoom .gshrink{animation:greenShrink 3.2s cubic-bezier(.4,0,.2,1) infinite;}
   .viz .legend i.blink{animation:goldPulse 1.6s ease-in-out infinite;}
   @media (prefers-reduced-motion: reduce){ .viz .gfill, #pieZoom .gfill, .viz .gshrink, #pieZoom .gshrink, .viz .legend i.blink{animation:none;} }
@@ -729,7 +729,10 @@ const I18N = {
     view_details: "详细数据", view_charts: "图表",
     c_alloc: "在用", c_idle: "空闲", c_down: "宕机 / 维护", c_mine_use: "我在跑的占用", c_others_use: "别人在用",
     c_down_tip: "用不了的：宕机、drain、维护或预约中的节点，以及 Slurm 已经留给优先级更高的排队 job 的空闲",
-    c_run_left: (id, nm, left, lim, pct) => `#${id} ${nm}：还剩 ${left} / ${lim}（${pct}%）。绿色越细、往回缩得越多 = 越快跑完`,
+    c_q_run_here: "这个分区里我在跑的", c_q_wait_here: "这个分区里我排队的", c_q_run_else: "同一个 QoS 在别的分区跑的",
+    c_q_wait_else: "同一个 QoS 在别的分区排队的", c_q_free: "额度里还空着的", c_quota_sub: "额度",
+    c_quota_tip: "这个集群看不到节点占用，圆环是你在这个 QoS 的每人额度",
+    c_run_left: (id, nm, left, lim, pct) => `#${id} ${nm}：还剩 ${left} / ${lim}（${pct}%）。绿色缩得越细 = 越快跑完`,
     c_wbl_head: "过去按申请时限：", c_wbl_item: (lim, med, b) => `${lim} 中位 ${med}（${b} 批）`,
     c_wbl_detail: (lim, n, b, med, p75) => `${lim}：${n} 个 job / ${b} 批，中位 ${med}，P75 ${p75}`,
     c_wbl_tip: "你自己在这个分区开始过的 job（最近 60 天），按申请的时限分组，从可以排队到开始的实际等待。一起交的一批（半小时内可以排队的）只算一次：先取每批的中位数，再取各批的中位数。\n时限短的等得少，多半是 backfill 能把它塞进空档。不是对照实验（不同时限的 job 往往不是同一时段交的），只作参考",
@@ -971,7 +974,10 @@ const I18N = {
     view_details: "Details", view_charts: "Charts",
     c_alloc: "allocated", c_idle: "idle", c_down: "down / drained / maintenance", c_mine_use: "used by my running jobs", c_others_use: "used by others",
     c_down_tip: "Unusable: nodes that are down, drained, in maintenance or reserved, and idle that Slurm has set aside for higher-priority queued jobs",
-    c_run_left: (id, nm, left, lim, pct) => `#${id} ${nm}: ${left} left of ${lim} (${pct}%). Thinner green that shrinks back further = ends sooner`,
+    c_q_run_here: "mine running in this partition", c_q_wait_here: "mine queued in this partition", c_q_run_else: "same QoS, running in other partitions",
+    c_q_wait_else: "same QoS, queued in other partitions", c_q_free: "quota still free", c_quota_sub: "quota",
+    c_quota_tip: "Node usage isn't visible on this cluster, so the ring is your per-user quota in this QoS",
+    c_run_left: (id, nm, left, lim, pct) => `#${id} ${nm}: ${left} left of ${lim} (${pct}%). The thinner the green shrinks, the sooner it ends`,
     c_wbl_head: "Past waits by time limit: ", c_wbl_item: (lim, med, b) => `${lim} median ${med} (${b} batches)`,
     c_wbl_detail: (lim, n, b, med, p75) => `${lim}: ${n} jobs / ${b} batches, median ${med}, P75 ${p75}`,
     c_wbl_tip: "Your own jobs that started in this partition (last 60 days), grouped by the time limit they asked for: how long each waited from eligible to start. A batch submitted together (eligible within the same half hour) counts once: the median of each batch, then the median over batches.\nShorter limits waiting less usually means backfill can fit them into gaps. Not a controlled experiment (jobs with different limits were often submitted at different times): a hint only",
@@ -1379,6 +1385,21 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     return out;
   };
   const R0 = 30, SW0 = 11, R = R0, SW = SW0, SZ = 2 * (R + SW / 2) + 4;
+  // 绿色（我在跑的）：每个 job 一段（大小 = 占的核 / 卡 / 节点，剩得多的在前）。底下一条满粗的淡绿；上面实色的粗细
+  // 周期性地从满粗缩到"剩余时间"那么粗再弹回（径向收缩），停下时就是剩余时间的粗细（按剩余比例的对数：剩 1% 也有 0.4 倍粗）
+  const greenArcs = (arc, runs_, L0, off, sw, tip0) => {
+    const runs = (runs_ || []).filter(r => r.units > 0), U = runs.reduce((a, r) => a + r.units, 0);
+    if (!U) return arc(L0, off, "var(--ok)", tip0);
+    let out = "", o2 = off;
+    for (const r of runs.slice().sort((x, y) => (y.frac ?? 1) - (x.frac ?? 1))){
+      const len = L0 * r.units / U, w = r.frac === null ? 1 : 0.3 + 0.7 * Math.log10(1 + 99 * r.frac) / 2, jt = tip0 + "\n" + r.tip;
+      if (r.frac === null) out += arc(len, o2, "var(--ok)", jt);
+      else out += arc(len, o2, "var(--ok)", jt, "", "opacity:.28")
+        + arc(len, o2, "var(--ok)", jt, "gshrink", `stroke-width:${(sw * w).toFixed(2)}px;--w0:${sw}px;--w1:${(sw * w).toFixed(2)}px`);
+      o2 += len;
+    }
+    return out;
+  };
   // free = 我现在交还能用上的（个人额度 − 我在跑的）：空闲里这一段金色闪烁，剩下的灰色 = 交了也用不上
   const donut = (name, n, unit, mine, free, pctColor, o = {}) => {
     // o.R / o.SW：圈的大小；o.exact：按真实比例（放大图用）；o.sub：百分比下面的小字（默认"在用"，多种卡时写型号）
@@ -1396,20 +1417,7 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       + ` stroke-dasharray="${Math.max(len, 1.5)} ${CC}" stroke-dashoffset="${-off}" transform="rotate(-90 ${cxy} ${cxy})"${tip(tipS)}/>`;
     let off = 0, arcs = "";
     if (deg[0]){
-      const runs = (o.runs || []).filter(r => r.units > 0), U = runs.reduce((a, r) => a + r.units, 0), L0 = L_(deg[0]) - gap;
-      if (U){
-        let o2 = off;
-        for (const r of runs.slice().sort((x, y) => y.frac - x.frac)){
-          const len = L0 * r.units / U, w = r.frac === null ? 1 : 0.3 + 0.7 * Math.log10(1 + 99 * r.frac) / 2;
-          const len2 = len * (r.frac === null ? 1 : Math.max(r.frac, 0.04));
-          // 底下垫一条淡绿：往回缩时露出来的 = 已经用掉的时间
-          const jt = t("c_pie_tip", name, t("c_mine_use"), m, n.total, unit) + "\n" + r.tip;
-          if (r.frac !== null) arcs += arc(len, o2, "var(--ok)", jt, "", `stroke-width:${(SW * w).toFixed(2)}px;opacity:.28`);
-          arcs += arc(len, o2, "var(--ok)", jt, r.frac === null ? "" : "gshrink",
-                      `stroke-width:${(SW * w).toFixed(2)}px;--len:${len.toFixed(1)}px;--len2:${len2.toFixed(1)}px;--cc:${CC.toFixed(1)}px`);
-          o2 += len;
-        }
-      } else arcs += arc(L0, off, "var(--ok)", t("c_pie_tip", name, t("c_mine_use"), m, n.total, unit));
+      arcs += greenArcs(arc, o.runs, L_(deg[0]) - gap, off, SW, t("c_pie_tip", name, t("c_mine_use"), m, n.total, unit));
       off += L_(deg[0]);
     }
     if (deg[1] + deg[2]){
@@ -1433,6 +1441,30 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       + `<text x="${cxy}" y="${cxy + 3 * fs}" text-anchor="middle" style="fill:${pctColor || "var(--text)"};font-size:${Math.max(15 * fs, 11)}px;font-weight:600">${pct}%</text>`
       + `<text x="${cxy}" y="${cxy + 3 * fs + Math.max(12 * fs, 10)}" text-anchor="middle" style="font-size:${Math.min(Math.max(10 * fs, 9), 13)}px">${esc(o.sub || t("c_used_pct"))}</text>`);
   };
+  const quotaRing = (name, h, uLabel, pctColor, runs) => {
+    const CC = 2 * Math.PI * R, cxy = SZ / 2, L_ = d => d / 360 * CC;
+    const f = h.ukey === "job" ? jobCnt : j => jobRes(j, h.ukey), inP = j => (j.partition || "").split(",").includes(name);
+    const mineQ = (lastData.jobs || []).filter(j => j.cluster === c.name && j.qos === h.qos && (ACTIVE.has(j.state) || queueing(j)));
+    const sum = js => js.reduce((a, j) => a + f(j), 0);
+    const runP = sum(mineQ.filter(j => ACTIVE.has(j.state) && inP(j))), waitP = sum(mineQ.filter(j => !ACTIVE.has(j.state) && inP(j)));
+    const vals = [runP, waitP, Math.max(h.run - runP, 0), Math.max(h.wait - waitP, 0), Math.max(h.lim - h.run - h.wait, 0)];
+    const deg = minAngles(vals, 30), gap = vals.filter(v => v > 0).length > 1 ? 2 : 0;
+    const arc = (len, off, col, tipS, cls, style) => `<circle${cls ? ` class="${cls}"` : ""}${style ? ` style="${style}"` : ""} cx="${cxy}" cy="${cxy}" r="${R}" fill="none" stroke="${col}" stroke-width="${SW}"`
+      + ` stroke-dasharray="${Math.max(len, 1.5)} ${CC}" stroke-dashoffset="${-off}" transform="rotate(-90 ${cxy} ${cxy})"${tip(tipS)}/>`;
+    const labs = [t("c_q_run_here"), t("c_q_wait_here"), t("c_q_run_else"), t("c_q_wait_else"), t("c_q_free")];
+    const cols = ["var(--ok)", "var(--warn)", "var(--ok)", "var(--warn)", "var(--c-idle)"], styles = ["", "", "opacity:.35", "opacity:.35", ""];
+    let off = 0, arcs = "";
+    deg.forEach((d, i) => {
+      if (!d) return;
+      const tp = t("c_pie_tip", `${name} · ${h.label}`, labs[i], vals[i], h.lim, uLabel) + "\n" + t("c_quota_tip");
+      arcs += i === 0 ? greenArcs(arc, runs, L_(d) - gap, off, SW, tp) : arc(L_(d) - gap, off, cols[i], tp, "", styles[i]);
+      off += L_(d);
+    });
+    const pct = Math.round(100 * h.run / h.lim);
+    return svg(SZ, SZ, arcs
+      + `<text x="${cxy}" y="${cxy + 3}" text-anchor="middle" style="fill:${pctColor || "var(--text)"};font-size:15px;font-weight:600">${pct}%</text>`
+      + `<text x="${cxy}" y="${cxy + 15}" text-anchor="middle" style="font-size:10px">${esc(t("c_quota_sub"))}</text>`);
+  };
   // 显示还是收进"更多"：config 里 show_partitions / fold_partitions 写了就按写的（网页上拖动会写进去），
   // 否则交过 job（现在的 + waitlog 历史）的显示，从来没交过的收起来；一个都没交过的集群全部显示
   const used = new Set(c.used_partitions || []), pinShow = new Set(c.show_partitions || []), pinFold = new Set(c.fold_partitions || []);
@@ -1451,7 +1483,7 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       : p.cpus && p.cpus.idle !== undefined ? [p.cpus, "cpu", t("c_cpus")]
       : p.nodes && p.nodes.idle !== undefined ? [p.nodes, "node", t("c_nodes")] : [null, "cpu", t("c_cpus")];
     // 能交到这个分区的 QoS 里挑额度最宽的（同样宽的挑我在用的）
-    const cands = ov.groups.filter(g => g.children.some(ch => ch.name === name && !ch.hidden)).map(g => headroom(c, g.qos, name, unit));
+    const cands = ov.groups.filter(g => g.children.some(ch => ch.name === name && !ch.hidden)).map(g => ({...headroom(c, g.qos, name, unit), qos: g.qos}));
     const h = cands.sort((x, y) => (y.gold - x.gold) || (y.free - x.free) || (y.nMine - x.nMine))[0];
     const pd = a.p - a.d - a.h - a.nv;
     const jobLine = `${t("c_mine", `<span class="n-r">${a.r}</span>`, `<span class="${pd ? "n-pd" : ""}">${pd}</span>`)}`
@@ -1471,8 +1503,8 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     }
     const zkey = c.name + "|" + name;
     // 绿色那段按 job 分：每段的大小 = 占的核 / 卡 / 节点，粗细 = 剩余时间（ty：多种卡的分区只要这种卡的）
-    const runsOf = (unit_, ty) => (mu.runs || []).filter(r => ty === undefined || r.gt === ty).map(r => ({
-      units: jobRes(r.j, unit_), frac: r.frac,
+    const runsOf = (unit_, ty, qos) => (mu.runs || []).filter(r => (ty === undefined || r.gt === ty) && (qos === undefined || r.j.qos === qos)).map(r => ({
+      units: unit_ === "job" ? 1 : jobRes(r.j, unit_), frac: r.frac,
       tip: t("c_run_left", r.j.id, r.j.name || "", r.left === null ? "?" : fmtH(r.left), r.lim ? fmtH(r.lim) : "?",
              r.frac === null ? "?" : Math.round(100 * r.frac))}));
     // 金色填充一轮的时间：新交一个 job 在这个分区前面排着几个（按优先级；等依赖 / 挂起 / 卡限额的不算）。
@@ -1502,6 +1534,10 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       }
       pie = `<span class="pie-ring" data-zoom="${esc(zkey)}">${pie}</span>`;
       pieZoom[zkey].donut = donut;
+    } else if (h && !h.unlimited && h.lim){
+      // 看不到节点占用（比如 bluebear 不让用 sinfo），但有每人额度：圆环 = 额度。实色 = 这个分区里我在跑（绿）/ 排队（黄）的，
+      // 淡色 = 同一个 QoS 在别的分区的，灰 = 额度里还空着的
+      pie = quotaRing(name, h, ukeyLabel(h, unitLabel), hcol, runsOf(h.ukey, undefined, h.qos));
     } else {
       pie = svg(SZ, SZ, `<circle cx="${SZ / 2}" cy="${SZ / 2}" r="${R}" fill="none" stroke="var(--c-idle)" stroke-width="${SW}" stroke-dasharray="4 3"`
         + `${tip(t("c_no_nodes"))}/>`);
@@ -2280,8 +2316,10 @@ function overviewCard(c){
   if (c.fairshare && c.fairshare.sees_others)
     for (const j of lastData.jobs || [])
       if (j.cluster === c.name && ACTIVE.has(j.state) && j.partition) runBy[j.partition] = (runBy[j.partition] || 0) + 1;
-  // 图表只有在有占用条或排位时才有内容；看不到节点占用、也没有排位的集群（如 bluebear）直接显示表格
-  const vizOk = col.rank || Object.keys(runBy).length > 0 || parts.some(p => (p.nodes && p.nodes.idle !== undefined) || (p.cpus && p.cpus.idle !== undefined));
+  // 图表要有东西可画：节点占用、排位，或者每人额度（看不到节点的集群如 bluebear 画额度圆环）；都没有就显示表格
+  const hasQuota = (c.qos || []).some(q => Object.keys(parseTres(q.max_tres_pu)).length || parseInt(q.max_jobs_pu, 10) > 0);
+  const vizOk = col.rank || Object.keys(runBy).length > 0 || hasQuota
+    || parts.some(p => (p.nodes && p.nodes.idle !== undefined) || (p.cpus && p.cpus.idle !== undefined));
   const nCols = 4 + col.all + col.nodes + col.cpus + col.wait + col.lim + col.rank;
   const rankCell = pname => {
     const r = rankBy[pname], st = fsParts[pname];

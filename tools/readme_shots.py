@@ -95,10 +95,10 @@ B["BL_JOBS"] = [
 ]
 
 
-# keep only the card headers and the pies; stop the gold fill where it is full and the green before it shrinks
+# keep only the card headers and the pies; stop the gold fill where it is full and the green where it shows the time left
 ONLY_PIES = """(() => {
   document.getAnimations().forEach(a => { a.pause();
-    a.currentTime = a.animationName === 'greenShrink' ? 0 : a.effect.getComputedTiming().duration * 0.7; });
+    a.currentTime = a.effect.getComputedTiming().duration * 0.7; });
   document.querySelectorAll('#ovGrid .card').forEach(card => {
     card.querySelectorAll(':scope > .card-foot, :scope > details').forEach(e => e.style.display = 'none');
     const v = card.querySelector(':scope > .viz');

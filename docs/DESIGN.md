@@ -99,7 +99,7 @@ colour-blind-safe variant):
 
 | Colour | Meaning |
 |---|---|
-| green | my running jobs; on a pie, one segment per job, thinner = less time left (log scale of the fraction left), each segment shrinking back to the fraction left and springing out again |
+| green | my running jobs; on a pie, one segment per job, thinner = less time left (log scale of the fraction left), the width pulsing from full to that |
 | yellow | pending / queued |
 | purple | waiting on dependencies |
 | blue | held (release to run) / other |
