@@ -99,11 +99,11 @@ colour-blind-safe variant):
 
 | Colour | Meaning |
 |---|---|
-| green | my running jobs |
+| green | my running jobs; on a pie, one segment per job, thinner = less time left (log scale of the fraction left) |
 | yellow | pending / queued |
 | purple | waiting on dependencies |
-| blue | held (release to run) / other; pale blue on a pie = idle but set aside by Slurm for higher-priority queued jobs |
-| red | won't start / node down |
+| blue | held (release to run) / other |
+| red | won't start / node down; dark red on a pie = idle but set aside by Slurm for higher-priority queued jobs (unusable too) |
 | gold | quota headroom; filling clockwise = idle capacity I can use now, slower when more jobs would be ahead of a new one |
 | orange → red → purple | quota pressure when full (log scale of days to clear) |
 

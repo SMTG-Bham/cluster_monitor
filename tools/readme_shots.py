@@ -37,12 +37,13 @@ history_hours: 48
 WIDTH = 1160   # CSS px: three pies per row with the text unwrapped
 SCALE = 2
 
-# clusterB: standard (mine green, idle within my limit gold, others blue, down red), himem (full, mine queued),
-# debug (mostly idle)
+# clusterB: standard (mine green: one job nearly done = thin, one just started = thick; idle within my limit gold;
+# one node set aside by Slurm for a higher-priority job = dark red; others blue; drained nodes red),
+# himem (full, mine queued), debug (mostly idle)
 B = copy.deepcopy(fc.SECTIONS)
 SQ = "{id}|{p}|{name}|alice|{st}|{el}|{tl}|1|{r}|normal|{sub}|{start}|{c}|N/A|/home/alice/proj/{name}|{pr}|(null)|4000M"
 B["SQUEUE"] = [
-    SQ.format(id=5001, p="standard", name="scan_01", st="RUNNING", el="3:10:00", tl="1-00:00:00", r="n0101", sub="2026-11-30T06:00:00", start="2026-11-30T06:50:00", c=128, pr=1000),
+    SQ.format(id=5001, p="standard", name="scan_01", st="RUNNING", el="21:40:00", tl="1-00:00:00", r="n0101", sub="2026-11-29T11:00:00", start="2026-11-29T12:20:00", c=128, pr=1000),
     SQ.format(id=5002, p="standard", name="scan_02", st="RUNNING", el="1:05:00", tl="1-00:00:00", r="n0102", sub="2026-11-30T08:00:00", start="2026-11-30T08:55:00", c=128, pr=1000),
     SQ.format(id=5003, p="himem", name="big_mem", st="PENDING", el="0:00", tl="2-00:00:00", r="(Resources)", sub="2026-11-30T07:00:00", start="N/A", c=128, pr=1200),
     SQ.format(id=5004, p="himem", name="big_mem2", st="PENDING", el="0:00", tl="2-00:00:00", r="(Priority)", sub="2026-11-30T07:10:00", start="N/A", c=128, pr=1100),
@@ -54,7 +55,7 @@ B["SACCT"] = [
 B["SACCT_EFF"] = ["4990|20:00:00||64"]
 B["LOAD"] = ["   61 normal|standard|RUNNING", "  140 normal|standard|PENDING", "    8 normal|himem|RUNNING",
              "   12 normal|himem|PENDING", "    2 normal|debug|RUNNING"]
-B["PART"] = ["standard*|up|1-00:00:00|72/2/6/80|4436/300/384/5120",
+B["PART"] = ["standard*|up|1-00:00:00|71/3/6/80|4500/236/384/5120",
              "himem|up|2-00:00:00|8/0/0/8|1024/0/0/1024",
              "debug|up|1:00:00|1/3/0/4|64/192/0/256"]
 B["PINFO"] = [
@@ -62,7 +63,13 @@ B["PINFO"] = [
     "PartitionName=himem AllowGroups=ALL AllowAccounts=ALL AllowQos=ALL Default=NO MaxTime=2-00:00:00 State=UP TotalCPUs=1024 TotalNodes=8",
     "PartitionName=debug AllowGroups=ALL AllowAccounts=ALL AllowQos=ALL Default=NO MaxTime=01:00:00 State=UP TotalCPUs=256 TotalNodes=4",
 ]
-B["PGPU"] = []
+# per node: node|partition|gres|gres_used|state|cpus A/I/O/T (the page rebuilds partition counts from these)
+B["PGPU"] = ([f"n{i:04d}|standard*|(null)|(null)|alloc|64/0/0/64" for i in range(101, 171)]
+             + [f"n{i:04d}|standard*|(null)|(null)|idle|0/64/0/64" for i in range(171, 174)]
+             + ["n0174|standard*|(null)|(null)|mix-|20/44/0/64"]
+             + [f"n{i:04d}|standard*|(null)|(null)|drain|0/0/64/64" for i in range(175, 181)]
+             + [f"h{i:02d}|himem|(null)|(null)|alloc|128/0/0/128" for i in range(1, 9)]
+             + ["d01|debug|(null)|(null)|alloc|64/0/0/64"] + [f"d{i:02d}|debug|(null)|(null)|idle|0/64/0/64" for i in range(2, 5)])
 B["QOS"] = ["normal|20|50|2-00:00:00|cpu=768"]
 B["SPRIO"] = [
     "6001|himem|bob|3000|100|0|2000|100|0|800|0|normal",
@@ -73,9 +80,9 @@ B["SPRIO"] = [
 B["PDREASON"] = ["5003|Resources", "5004|Priority", "6001|Priority", "6002|Priority"]
 B["BL_NODES"] = ([f"n{i:04d}|standard*|(null)" for i in range(101, 181)] + [f"h{i:02d}|himem|(null)" for i in range(1, 9)]
                  + [f"d{i:02d}|debug|(null)" for i in range(1, 5)])
-B["BL_CAPS"] = ["standard*|4436/300/384/5120", "himem|1024/0/0/1024", "debug|64/192/0/256"]
+B["BL_CAPS"] = ["standard*|4500/236/384/5120", "himem|1024/0/0/1024", "debug|64/192/0/256"]
 B["BL_JOBS"] = [
-    "5001|standard|RUNNING|128|N/A|1-00:00:00|20:50:00|alice|proj",
+    "5001|standard|RUNNING|128|N/A|1-00:00:00|2:20:00|alice|proj",
     "5002|standard|RUNNING|128|N/A|1-00:00:00|22:55:00|alice|proj",
     "7001|standard|RUNNING|4180|N/A|1-00:00:00|9:00:00|bob|projb",
     "7002|standard|PENDING|2048|N/A|1-00:00:00|1-00:00:00|carol|projc",
