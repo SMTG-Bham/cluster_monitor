@@ -102,7 +102,7 @@ ONLY_PIES = """(() => {
   document.querySelectorAll('#ovGrid .card').forEach(card => {
     card.querySelectorAll(':scope > .card-foot, :scope > details').forEach(e => e.style.display = 'none');
     const v = card.querySelector(':scope > .viz');
-    if (v) [...v.children].forEach(k => { if (!k.classList.contains('pies')) k.style.display = 'none'; });
+    if (v) [...v.children].forEach(k => { if (!k.classList.contains('pies') && !k.classList.contains('qgroups')) k.style.display = 'none'; });
   });
   const r = document.getElementById('ovGrid').getBoundingClientRect();
   return JSON.stringify({x: r.left, y: r.top + window.scrollY, w: r.width, h: r.height});

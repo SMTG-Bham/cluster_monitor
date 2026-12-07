@@ -6,7 +6,9 @@
 
 The QoS cards, Wait prediction, Jobs and Wait history sections show charts by default; the **Details** button next
 to each heading switches that section to the tables (remembered per browser). Hover any mark for its numbers.
-- QoS cards: node usage per partition with your counts and the expected wait. Each ring, clockwise from 12 o'clock:
+- QoS cards: node usage per partition with your counts and the expected wait, grouped by QoS (each partition under
+  the QoS you use there); the group header carries the QoS's per-user quota. Hover or tap a ring for the details.
+  Each ring, clockwise from 12 o'clock:
   - green = your running jobs: one segment per job, thinner = less of its time limit left (on a log scale, so a job
     about to end is still visible); each segment keeps shrinking in width to that and back;
   - gold = idle and within your limits: it keeps filling clockwise, and the slower it fills, the more jobs would be

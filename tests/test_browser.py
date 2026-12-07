@@ -158,6 +158,15 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(txt, [["8%", "mine"], 1])
         self.assertEqual(p.errors, [])
 
+    def test_pies_grouped_by_qos(self):
+        p = self.load()
+        # demo：QoS normal 有每人上限（cpu=512）→ 一个 QoS 标题，额度写在标题里，两个分区的圆环在它下面
+        heads = p.js("[...document.querySelectorAll('#ovGrid .card')][0].querySelectorAll('.qg-h').length")
+        self.assertEqual(heads, 1)
+        self.assertEqual(p.js("document.querySelector('.qg-h b').textContent"), "normal")
+        self.assertEqual(p.js("[...document.querySelectorAll('#ovGrid .card')][0].querySelectorAll('.qgroup .pie').length"), 2)
+        self.assertEqual(p.errors, [])
+
     def test_search_icon(self):
         p = self.load()
         is_open = "document.getElementById('srch').classList.contains('open')"

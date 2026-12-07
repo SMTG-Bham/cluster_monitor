@@ -353,6 +353,10 @@
   .viz .pie:hover .pie-mv{display:block;}
   .viz [data-drop].over{outline:1px dashed var(--accent);outline-offset:2px;background:rgba(91,141,239,.06);}
   .viz .pies[data-drop]{min-height:24px;}
+  .viz .qgroups{display:flex;flex-wrap:wrap;gap:6px 18px;}
+  .viz .qgroup{min-width:0;}
+  .viz .qg-h{font-size:12px;color:var(--muted);margin:2px 0 4px;padding-bottom:3px;border-bottom:1px solid var(--border);cursor:help;}
+  .viz .qg-h b{font-size:13px;margin-right:4px;}
   .viz .morepies .more-h{cursor:pointer;font-size:12px;color:var(--muted);padding:3px 0;user-select:none;}
   .viz .morepies .more-h:hover{color:var(--text);}
   .viz .morepies .tri{display:inline-block;font-size:9px;transition:transform .15s;}
@@ -1501,6 +1505,9 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
   const used = new Set(c.used_partitions || []), pinShow = new Set(c.show_partitions || []), pinFold = new Set(c.fold_partitions || []);
   const shownOf = nm => pinShow.has(nm) ? true : pinFold.has(nm) ? false : (!used.size || used.has(nm));
   let anyPie = false, anyGold = false;
+  const hrHtml = (h, unitLabel, prefix) => `${t("hr_line", prefix, `<span class="big n-r">${h.run}</span>`, `<span class="big ${h.wait ? "n-pd" : ""}">${h.wait}</span>`)}`
+    + (h.unlimited ? ` ${esc(unitLabel)}` : ` <span class="${h.gold ? "gold" : ""}">${(h.run + h.wait < h.lim ? t("hr_lt", `<span class="big${h.gold ? " gold" : ""}">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))) : t("hr_ge", `<span class="big">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))))}</span>`);
+  const tileQos = {}, tileUnit = {};
   const tiles = names.map(name => {
     const p = (ov.partitions || {})[name] || {}, a = parts[name], mu = myUse[name] || {cpu: 0, node: 0, gpu: 0};
     // GPU 分区按卡数；否则有 CPU 数就按 CPU（共享节点上我的 job 只占一部分），再不行按节点。
@@ -1526,8 +1533,8 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       // 不常驻，鼠标放在分区名上（手机上点一下）才显示
       hcol = hrLevel(h) === "gold" ? "var(--gold)" : drainColor(h).text;
       nameTip = `${h.label}：${hrNote(h, unitLabel)}\n\n${t("hr_tip")}\n${t("hr_drain_tip")}`;
-      hrLine = `<div>${t("hr_line", h.unlimited ? esc(t("hr_mine_part")) : "", `<span class="big n-r">${h.run}</span>`, `<span class="big ${h.wait ? "n-pd" : ""}">${h.wait}</span>`)}`
-        + (h.unlimited ? ` ${esc(unitLabel)}` : ` <span class="${h.gold ? "gold" : ""}">${(h.run + h.wait < h.lim ? t("hr_lt", `<span class="big${h.gold ? " gold" : ""}">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))) : t("hr_ge", `<span class="big">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))))}</span>`) + `</div>`;
+      // 额度的约束来自 QoS 本身：写在 QoS 标题里（每个 QoS 一次）；来自分区自己的 QoS（如 part_gpu_lowpri）：留在分区里
+      if (h.label !== `${c.qos_label || "QoS"} ${h.qos}`) hrLine = `<div>${hrHtml(h, unitLabel, "")}</div>`;
     }
     const zkey = c.name + "|" + name;
     // 绿色那段按 job 分：每段的大小 = 占的核 / 卡 / 节点，粗细 = 剩余时间（ty：多种卡的分区只要这种卡的）
@@ -1587,6 +1594,7 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       return `<div class="sm"${tip(t("c_wbl_tip") + "\n\n" + detail)}>${esc(t("c_wbl_head"))}${items.join(" · ")}</div>`;
     })();
     const pkey = c.name + "|" + name, folded = !shownOf(name);
+    tileQos[name] = h ? h.qos : ""; tileUnit[name] = [unit, unitLabel];
     // 旁边只留两行（额度、我的 job + 预计等）；占用明细、全集群排队、过去按时限的等待放进点一下圆环弹出的放大图
     const queuedBit = p.all_pending !== undefined && p.all_pending !== null && !c.load_private ? t("c_queued", p.all_pending) : "";
     const extra = useLine + (queuedBit ? `<div class="sm">${esc(queuedBit)}</div>` : "") + wblLine;
@@ -1606,7 +1614,21 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     + `<div class="more-h" data-tree="${esc(moreKey)}" title="${esc(t("more_pies_tip") + "\n" + t("pie_drag_tip"))}">`
     + `<span class="tri">▶</span> ${esc(t("more_pies", nMore))}<span class="note">${esc(nMore ? names.filter((_, i) => !isUsed[i]).join(", ") : t("more_drop_hint"))}</span></div>`
     + (moreOpen && nMore ? `<div class="pies">${tiles.filter((_, i) => !isUsed[i]).join("")}</div>` : "") + `</div>`;
-  let out = names.length ? `<div class="pies" data-drop="show" data-cluster="${esc(c.name)}">${tiles.filter((_, i) => isUsed[i]).join("")}</div>` + moreHtml
+  const shownNames = names.filter((_, i) => isUsed[i]), qOrder = [...new Set(shownNames.map(nm => tileQos[nm]))];
+  // 标题：有上限的 QoS 写额度（QoS 本身的）；没有上限的只写名字。只有一个组、又没有上限时不要标题
+  const hqOf = q => { const [unit, unitLabel] = tileUnit[shownNames.find(nm => tileQos[nm] === q)]; return [headroom(c, q, null, unit), unitLabel]; };
+  const showHeads = qOrder.length > 1 || qOrder.some(q => q && !hqOf(q)[0].unlimited);
+  const qosHead = q => {
+    if (!q || !showHeads) return "";
+    const [hq, unitLabel] = hqOf(q), col = hq.unlimited ? "" : hrLevel(hq) === "gold" ? "var(--gold)" : drainColor(hq).text;
+    return `<div class="qg-h"${tip(`${hq.label}：${hrNote(hq, unitLabel)}`)}><b${col ? ` style="color:${col}"` : ""}>${esc(q)}</b>${hq.unlimited ? "" : " " + hrHtml(hq, unitLabel, "")}</div>`;
+  };
+  const groupsHtml = qOrder.map(q => {
+    const nmz = shownNames.filter(nm => tileQos[nm] === q);
+    return `<div class="qgroup" style="flex:${nmz.length} 1 ${nmz.length * 288}px">${qosHead(q)}`
+      + `<div class="pies" data-drop="show" data-cluster="${esc(c.name)}">${nmz.map(nm => tiles[names.indexOf(nm)]).join("")}</div></div>`;
+  }).join("");
+  let out = names.length ? `<div class="qgroups">${groupsHtml || `<div class="pies" data-drop="show" data-cluster="${esc(c.name)}"></div>`}</div>` + moreHtml
     // 饼图不写图例：鼠标放上去（手机上点一下）每块都有说明
     : `<div class="empty">${t(noQosKey(c))}</div>`;
   // 排位：每个分区一条"队伍"（左边先开始）：绿 = 我在跑的，黄 = 我排队的 job 在队伍里的位置，蓝 = 别人排队的；
