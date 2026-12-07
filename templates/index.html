@@ -1324,7 +1324,7 @@ function showZoom(key, rect, pinned){
   zoomEl.innerHTML = `<h4>${esc(z.title)}</h4>${body}`
     + (z.extra ? `<div class="zx">${z.extra}</div>` : "")
     + (z.rings.length > 1 ? `<div class="note2">${esc(t("z_types"))}${z.pendAny ? " · " + esc(t("z_pend_any", z.pendAny)) : ""}</div>` : "")
-    + (z.fill ? `<div class="note2">${esc(z.fill.fillTip)}</div>` : "")
+    + (z.fill && z.rings.some(r => Math.min(r.n.idle || 0, r.free || 0) > 0) ? `<div class="note2">${esc(z.fill.fillTip)}</div>` : "")
     + (z.rings.length ? `<div class="note2">${esc(t("z_exact"))}</div>` : "");
   zoomEl.classList.toggle("pinned", !!pinned);
   zoomEl.style.display = "block";
@@ -1597,8 +1597,9 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     tileQos[name] = h ? h.qos : ""; tileUnit[name] = [unit, unitLabel];
     // 旁边只留两行（额度、我的 job + 预计等）；占用明细、全集群排队、过去按时限的等待放进点一下圆环弹出的放大图
     const queuedBit = p.all_pending !== undefined && p.all_pending !== null && !c.load_private ? t("c_queued", p.all_pending) : "";
-    const extra = useLine + (queuedBit ? `<div class="sm">${esc(queuedBit)}</div>` : "") + wblLine;
+    // 有明细表的圆环（放大图里每段一行）不再重复"我占 · 在用 · 宕机"那行
     if (!pieZoom[zkey]) pieZoom[zkey] = {title: `${c.name} · ${name}`, unit: unitLabel, hcol, rings: []};
+    const extra = (pieZoom[zkey].rings.length ? "" : useLine) + (queuedBit ? `<div class="sm">${esc(queuedBit)}</div>` : "") + wblLine;
     pieZoom[zkey].extra = extra;
     if (!pie.startsWith('<span class="pie-ring"')) pie = `<span class="pie-ring" data-zoom="${esc(zkey)}">${pie}</span>`;
     const waitBit = a.ml ? ` · ${esc(t("c_wait", fmtH(a.ml.wait[1])))}` : "";
