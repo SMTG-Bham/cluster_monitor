@@ -230,6 +230,9 @@
   .alertbox{background:var(--alert-bg);border:1px solid var(--alert-bd);border-radius:6px;padding:6px 10px;font-size:12px;}
   .alertbox .ah{color:var(--warn);font-weight:600;margin-right:8px;}
   .alertbox .ah button{font-size:11px;padding:0 7px;margin-left:8px;font-weight:400;}
+  .alertbox .cpbtn{font-size:11px;padding:0 8px;margin-left:8px;}
+  .card-h .cinfo{color:var(--muted);cursor:help;font-size:13px;margin-left:2px;}
+  .card-h .cinfo:hover{color:var(--text);}
   .alertbox .ai{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;padding:2px 0;}
   .alertbox .ai .k{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:var(--warn-bg);color:var(--warn);}
   .alertbox .ai .k.big{background:var(--bad-bg);color:var(--err-fg);}
@@ -648,6 +651,7 @@ const I18N = {
     nr_time: "（申请的时长超过分区上限，scontrol update 改短或者换分区）",
     nr_nodes: "（节点数不在分区允许范围，或者要的节点下线了）",
     nr_constraint: "（--constraint 之类的要求没有节点能满足；常常是节点临时下线，Slurm 把优先级设成 0 后不会自己恢复）",
+    al_copy_release: "复制放出命令", n_jobs_short: n => `${n} 个`,
     al_release: "试试放出来：", al_release_tip: "点击复制，在集群上运行。还是变回不会开始的话，说明确实没有节点满足要求，要改提交参数", copied_cmd: "已复制命令",
     nr_qos: "（这个 QoS 不能用在这个分区 / 账户）",
     nr_held: "（被 hold 了，scontrol release 放出来）", nr_held_admin: "（被管理员 hold 了）",
@@ -895,6 +899,7 @@ const I18N = {
     nr_time: "(time limit exceeds the partition's; shorten it with scontrol update or use another partition)",
     nr_nodes: "(node count outside the partition's limits, or required nodes are down)",
     nr_constraint: "(no node satisfies --constraint etc.; often nodes were briefly down, and Slurm set priority to 0 and won't undo it)",
+    al_copy_release: "Copy release command", n_jobs_short: n => `${n} jobs`,
     al_release: "try releasing:", al_release_tip: "Click to copy, run it on the cluster. If they go back to won't-start, no node really fits the request: change the job", copied_cmd: "Command copied",
     nr_qos: "(this QoS isn't allowed in this partition / account)",
     nr_held: "(held; scontrol release it)", nr_held_admin: "(held by an admin)",
@@ -2306,9 +2311,10 @@ function overviewCard(c){
   const errHtml = (c.ok ? "" : `<div class="card-err">${esc(tr(c.error) || "error")}</div>`)
     + (c.stale_since ? `<div class="stale-note">${t("stale_note", localTime(c.stale_since))}</div>` : "")
     // ssh 失败记录：连续失败时写在旧数据提示下面；成功了但 24 小时内失败过的也提一句
-    + (c.ssh && c.ssh.fail_streak ? `<div class="stale-note">${esc(t("ssh_fails", c.ssh.fail_streak, c.ssh.fails_24h, c.ssh.tries_24h))}</div>`
-       : c.ssh && c.ssh.fails_24h ? `<div class="stale-note" style="color:var(--muted)">${esc(t("ssh_fails_24", c.ssh.fails_24h, c.ssh.tries_24h))}</div>` : "")
-    + (c.notes || []).map(n => `<div class="stale-note" style="color:var(--muted)">${esc(tr(n))}</div>`).join("");
+    + (c.ssh && c.ssh.fail_streak ? `<div class="stale-note">${esc(t("ssh_fails", c.ssh.fail_streak, c.ssh.fails_24h, c.ssh.tries_24h))}</div>` : "");
+  // 长期如此的说明（缺什么功能、24 小时内失败过几次、积压估不了、GPU 池）：不占地方，收进标题旁的 ⓘ
+  const info = [...(c.notes || []).map(n => tr(n)),
+                ...(c.ssh && !c.ssh.fail_streak && c.ssh.fails_24h ? [t("ssh_fails_24", c.ssh.fails_24h, c.ssh.tries_24h)] : [])];
   if (!c.ok && !c.stale_since) return `<div class="card"><div class="card-h">${dot}${esc(c.name)}${authTag}</div>${errHtml}</div>`;
   const ov = c.overview || {groups: (c.qos || []).map(q => ({qos: q.name, children: []})), other: [], partitions: {}, part_info: false};
   const qrow = Object.fromEntries((c.qos || []).map(q => [q.name, q]));
@@ -2434,10 +2440,10 @@ function overviewCard(c){
   // 积压：说明 / GPU 池 / 插队
   const bl = c.backlog;
   let foot = "";
-  if (bl && !bl.ok) foot += `<div class="card-foot">${t("bl_title")}：${esc(tr(bl.error) || t("cant_estimate"))}</div>`;
+  const plain = h => String(h).replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  if (bl && !bl.ok) info.push(`${t("bl_title")}：${tr(bl.error) || t("cant_estimate")}`);
   if (bl && bl.ok){
-    if (bl.pools.length) foot += `<div class="card-foot">${t("gpu_pool")}` + bl.pools.map(pl =>
-      t("pool_item", esc(pl.type), pl.cards, esc(pl.partitions.join(", ")))).join(" · ") + `</div>`;
+    if (bl.pools.length) info.push(plain(t("gpu_pool") + bl.pools.map(pl => t("pool_item", esc(pl.type), pl.cards, esc(pl.partitions.join(", ")))).join(" · ")));
     if (bl.cutters_total) foot += `<details class="cut"><summary>${t("cutters", bl.cutters_total, bl.cutters_total > bl.cutters.length ? bl.cutters.length : 0)}</summary>
       <table><thead><tr><th>Job ID</th><th>${t("col_partition")}</th><th>${t("th_account")}</th><th>${t("th_res")}</th><th>${t("th_limit")}</th><th>${t("th_reason")}</th></tr></thead><tbody>`
       + bl.cutters.map(x => `<tr><td>${esc(x.id)}</td><td>${esc(x.partition)}</td><td>${esc(x.account)}</td><td>${x.cpus}C/${x.gpus}G</td><td>${esc(x.limit)}</td><td>${esc(tr(x.reason))}</td></tr>`).join("")
@@ -2447,12 +2453,12 @@ function overviewCard(c){
   // 积压一般和作业数据同一次拿到（同一时间就不重复显示）；5 分钟内再刷新会沿用上次的积压，这时才单独标出时间
   const blAt = bl && bl.fetched_at && c.at && Math.abs(new Date(bl.fetched_at) - new Date(c.at)) > 60e3
     ? ` · ${t("bl_title")} ${localTime(bl.fetched_at)}` : "";
+  if (!ov.part_info && parts.length) info.push(t("part_no_info", c));
   const spinning = ((lastProgress || {}).refreshing || []).includes(c.name);
   const refBtn = `<button class="cref${spinning ? " spin" : ""}" data-refresh="${esc(c.name)}" title="${esc(t(spinning ? "refreshing_one" : "refresh_one", c.name))}"><span>↻</span></button>`;
   return `<div class="card">
-    <div class="card-h">${dot}<span${c.sched_version ? ` title="${esc(c.scheduler + " " + c.sched_version)}"` : ""}>${esc(c.name)}</span>${authTag}<span class="muted">${t("mine_summary", mr, mp, mdr, md - mdr, mh, mnv)}</span><span class="muted at">${c.ok ? t("data_at", localTime(c.at)) + blAt : ""}</span>${refBtn}</div>
+    <div class="card-h">${dot}<span${c.sched_version ? ` title="${esc(c.scheduler + " " + c.sched_version)}"` : ""}>${esc(c.name)}</span>${info.length ? `<span class="cinfo"${tip(info.join("\n\n"))}>ⓘ</span>` : ""}${authTag}<span class="muted">${t("mine_summary", mr, mp, mdr, md - mdr, mh, mnv)}</span><span class="muted at">${c.ok ? t("data_at", localTime(c.at)) + blAt : ""}</span>${refBtn}</div>
     ${errHtml}
-    ${ov.part_info || !parts.length ? "" : `<div class="stale-note" style="color:var(--muted)">${esc(t("part_no_info", c))}</div>`}
     ${isChart("ov") && vizOk ? cardChart(c, ov, rankBy, fsParts, runBy) : `<table class="qos">
       <thead><tr><th></th><th>${esc(c.qos_label || "QoS")} / ${t("th_part")}</th><th>${t("th_mine")}</th>${col.rank ? `<th title="${esc(t("th_rank_tip"))}">${t("th_rank")}</th>` : ""}
         ${col.all ? `<th title="${esc(loadTip)}">${t("th_all")}</th>` : ""}
@@ -2597,15 +2603,18 @@ function renderAlerts(){
   const el = document.getElementById("alerts");
   if (!al.length){ el.innerHTML = ""; return; }
   const limitGb = (lastData.settings || {}).dir_size_warn_gb || 30;
-  const jobLinks = a => a.jobs.slice(0, 8).map(id => `<a data-jump="${esc(a.cluster + ":" + id)}">#${esc(id)}</a>`).join(" ") + (a.jobs.length > 8 ? t("and_n", a.jobs.length) : "");
-  const path = a => `<span class="p" data-copy="${esc(a.dir)}" title="${t("click_copy_path")}">${esc(a.dir)}</span>`;
+  // 每条一行：job 只列前 3 个（全部 id 在"等 N 个"的提示里），路径只留最后两级（完整路径在提示里，点击复制完整的）
+  const jobLinks = a => a.jobs.slice(0, 3).map(id => `<a data-jump="${esc(a.cluster + ":" + id)}">#${esc(id)}</a>`).join(" ")
+    + (a.jobs.length > 3 ? `<span class="muted"${tip(a.jobs.map(x => "#" + x).join(" "))}>${t("and_n", a.jobs.length)}</span>` : "");
+  const shortPath = d => { const ps = (d || "").split("/").filter(Boolean); return ps.length > 2 ? "…/" + ps.slice(-2).join("/") : (d || ""); };
+  const path = a => `<span class="p" data-copy="${esc(a.dir)}" title="${esc(a.dir + "\n" + t("click_copy_path"))}">${esc(shortPath(a.dir))}</span>`;
   const limitFiles = (lastData.settings || {}).dir_files_warn || 50;
   const item = a => a.type === "never_run"
-    ? `<div class="ai">${a.held ? `<span class="k held">${t("al_held")}</span>` : `<span class="k big">${t("al_never_run")}</span>`}<b>${esc(a.cluster)}</b> ${esc(a.reason)}${NEVER_TIP[a.reason] ? ` <span class="muted">${t(NEVER_TIP[a.reason])}</span>` : ""}: ${jobLinks(a)}${a.stale ? ` <span class="muted">${t("al_stale")}</span>` : ""}${a.release ? ` <span class="muted">${t("al_release")}</span><span class="cmd" data-copy="${esc(a.release)}" data-copy-kind="cmd" title="${esc(t("al_release_tip"))}">${esc(a.release)}</span>` : ""}</div>`
+    ? `<div class="ai">${a.held ? `<span class="k held">${t("al_held")}</span>` : `<span class="k big">${t("al_never_run")}</span>`}<b>${esc(a.cluster)}</b> <span${NEVER_TIP[a.reason] ? tip(t(NEVER_TIP[a.reason])) : ""}>${esc(a.reason)}</span> · ${t("n_jobs_short", a.jobs.length)}: ${jobLinks(a)}${a.stale ? ` <span class="muted">${t("al_stale")}</span>` : ""}${a.release ? `<button class="cpbtn" data-copy="${esc(a.release)}" data-copy-kind="cmd"${tip(a.release + "\n\n" + t("al_release_tip"))}>${t("al_copy_release")}</button>` : ""}</div>`
     : a.type === "plugin"
     ? `<div class="ai"><span class="k${a.level === "error" ? " big" : ""}">⚙ ${esc(a.plugin)}</span><b>${esc(a.cluster)}</b> ${esc(a.message)}${a.action ? ` <span class="muted">→ ${esc(a.action)}</span>` : ""}: ${jobLinks(a)} ${path(a)}</div>`
     : a.type === "near_timeout"
-    ? `<div class="ai"><span class="k big">${t("al_near_timeout")}</span><b>${esc(a.cluster)}</b> ${t("al_near_timeout_msg")}: ${a.detail.slice(0, 8).map(x => `<a data-jump="${esc(a.cluster + ":" + x.id)}">#${esc(x.id)}</a> <span class="muted">${esc(t("min_left", x.left_min))}</span>`).join(" ")}${a.detail.length > 8 ? t("and_n", a.detail.length) : ""}${a.stale ? ` <span class="muted">${t("al_stale")}</span>` : ""}</div>`
+    ? `<div class="ai"><span class="k big">${t("al_near_timeout")}</span><b>${esc(a.cluster)}</b> ${t("al_near_timeout_msg")}: ${a.detail.slice(0, 3).map(x => `<a data-jump="${esc(a.cluster + ":" + x.id)}">#${esc(x.id)}</a> <span class="muted">${esc(t("min_left", x.left_min))}</span>`).join(" ")}${a.detail.length > 3 ? `<span class="muted"${tip(a.detail.map(x => `#${x.id} ${t("min_left", x.left_min)}`).join("\n"))}>${t("and_n", a.detail.length)}</span>` : ""}${a.stale ? ` <span class="muted">${t("al_stale")}</span>` : ""}</div>`
     : a.type === "slow_loop"
     ? `<div class="ai"><span class="k big">${t("al_slow_loop")}</span><b>${esc(a.cluster)}</b> ${esc(tr(a.reason))}: ${jobLinks(a)} ${path(a)}</div>`
     : a.type === "waitlog_full"
