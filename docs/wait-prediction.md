@@ -65,3 +65,17 @@ data"). Refreshing more often (`auto_refresh_minutes: 15`) gives the model much 
 For Slurm clusters that show other users' jobs, each partition on a QoS card has a position strip: where your queued
 jobs stand in priority order. Its time axis is a worst case: every job ahead of you runs to its full time limit and
 nothing is backfilled, on a log scale (1 h, 6 h, 1 d, 1 w …).
+
+## Past waits by time limit
+
+Under a partition's numbers on a QoS card you may see a line like `Past waits by time limit: 12h median 0.5h
+(81 batches) · 24h median 45.4h (54 batches)`. It groups your own jobs that started in that partition over the last
+60 days by the time limit they asked for. A batch submitted together (eligible in the same half hour) counts once.
+The line only appears when there are at least two limits with 10 jobs and 5 batches each, and the slowest median is
+at least 3× (and 1 h) longer than the fastest. A shorter limit waiting much less usually means backfill can fit it into
+gaps before the nodes are needed by higher-priority jobs. It is not a controlled experiment (jobs with different
+limits were often submitted at different times), so treat it as a hint.
+
+The gold part of each ring fills clockwise; one cycle takes longer the more jobs would be ahead of a job submitted
+now (from `sprio`). On clusters where your priority is so low that backfill never reaches your jobs, a shorter time
+limit won't help: the position strip and the slow gold show that.

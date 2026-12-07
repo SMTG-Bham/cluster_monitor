@@ -386,6 +386,7 @@
   .viz .gfill{animation:goldFill var(--dur,4s) cubic-bezier(.4,0,.2,1) infinite;}
   .viz .legend i.blink{animation:goldPulse 1.6s ease-in-out infinite;}
   @media (prefers-reduced-motion: reduce){ .viz .gfill, #pieZoom .gfill, .viz .legend i.blink{animation:none;} }
+  .viz .pie .pt .wbl-best{color:var(--text);font-weight:600;}
   .viz .pie .pt .n-plan{color:var(--rk-others-fg, var(--muted));}
   .viz .pie .pt .nr{color:var(--bad);} .viz .pie .pt .nh{color:var(--held);}
   .viz .small-multiples{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px 18px;}
@@ -726,6 +727,9 @@ const I18N = {
     view_details: "详细数据", view_charts: "图表",
     c_alloc: "在用", c_idle: "空闲", c_down: "宕机 / 维护", c_mine_use: "我在跑的占用", c_others_use: "别人在用",
     c_planned: "空着、但 Slurm 已经留给优先级更高的排队 job（时限够短的话可能插得进去）", c_planned_short: "留给排队的",
+    c_wbl_head: "过去按申请时限：", c_wbl_item: (lim, med, b) => `${lim} 中位 ${med}（${b} 批）`,
+    c_wbl_detail: (lim, n, b, med, p75) => `${lim}：${n} 个 job / ${b} 批，中位 ${med}，P75 ${p75}`,
+    c_wbl_tip: "你自己在这个分区开始过的 job（最近 60 天），按申请的时限分组，从可以排队到开始的实际等待。一起交的一批（半小时内可以排队的）只算一次：先取每批的中位数，再取各批的中位数。\n时限短的等得少，多半是 backfill 能把它塞进空档。不是对照实验（不同时限的 job 往往不是同一时段交的），只作参考",
     c_fill_tip: (a, p) => `金色填充的快慢 = 现在新交一个 job 前面排着几个：${a} 个${p !== null && p !== undefined ? `（估计优先级 ${kFmt(p)}）` : ""}。越慢越难轮到；粗估`,
     c_fill_unknown: "这个集群看不到别人的排队，金色填充是固定速度，不代表排队快慢",
     c_pie_log: "扇区按对数比例（很小的部分也看得见），实际数字见右边和悬停提示", c_used_pct: "在用",
@@ -961,6 +965,9 @@ const I18N = {
     view_details: "Details", view_charts: "Charts",
     c_alloc: "allocated", c_idle: "idle", c_down: "down / drained / maintenance", c_mine_use: "used by my running jobs", c_others_use: "used by others",
     c_planned: "idle, but Slurm has already set it aside for higher-priority queued jobs (a short enough job may still fit in)", c_planned_short: "set aside for the queue",
+    c_wbl_head: "Past waits by time limit: ", c_wbl_item: (lim, med, b) => `${lim} median ${med} (${b} batches)`,
+    c_wbl_detail: (lim, n, b, med, p75) => `${lim}: ${n} jobs / ${b} batches, median ${med}, P75 ${p75}`,
+    c_wbl_tip: "Your own jobs that started in this partition (last 60 days), grouped by the time limit they asked for: how long each waited from eligible to start. A batch submitted together (eligible within the same half hour) counts once: the median of each batch, then the median over batches.\nShorter limits waiting less usually means backfill can fit them into gaps. Not a controlled experiment (jobs with different limits were often submitted at different times): a hint only",
     c_fill_tip: (a, p) => `The gold fills at a speed set by how many jobs would be ahead of a job you submit now: ${a}${p !== null && p !== undefined ? ` (estimated priority ${kFmt(p)})` : ""}. Slower = less likely to get it; rough`,
     c_fill_unknown: "Other users' jobs aren't visible on this cluster, so the gold fills at a fixed speed that says nothing about the queue",
     c_pie_log: "slices are log-scaled so tiny shares stay visible; real numbers on the right and on hover", c_used_pct: "in use",
@@ -1083,6 +1090,7 @@ function depTargets(cluster, id){
 }
 const fmtTime = s => s ? s.slice(5, 16).replace("T", " ") : "-";
 const fmtH = h => h < 0.1 ? "0h" : h > 48 ? (h / 24).toFixed(1) + "d" : h.toFixed(1) + "h";
+const fmtLim = h => +(+h).toFixed(1) + "h";  // 申请的时限，一律按小时（和 --time 的习惯一样）
 const hCls = h => h < 6 ? "h-ok" : h < 24 ? "h-mid" : "h-bad";
 const fmtRange = (a, b) => `<span class="${hCls(b)}">${Math.abs(b - a) < 0.05 ? fmtH(b) : fmtH(a) + " – " + fmtH(b)}</span>`;
 const localTime = iso => iso ? new Date(iso).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "";
@@ -1465,11 +1473,19 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     }
     if (byCpu && p.gpus && p.gpus.total)
       useLine += `<div class="sm">${esc(t("c_use_line", Math.min(mu.gpu || 0, p.gpus.alloc), p.gpus.alloc, p.gpus.total, t("c_gpus")))}</div>`;
+    // 过去按申请时限分组的实际等待（后端只在差别明显时给）：最快那组加粗
+    const wbl = (c.wait_by_limit || {})[name];
+    const wblLine = !wbl ? "" : (() => {
+      const best = Math.min(...wbl.map(x => x.median));
+      const items = wbl.map(x => { const s_ = t("c_wbl_item", fmtLim(x.limit_h), fmtH(x.median), x.batches); return x.median === best ? `<span class="wbl-best">${esc(s_)}</span>` : esc(s_); });
+      const detail = wbl.map(x => t("c_wbl_detail", fmtLim(x.limit_h), x.n, x.batches, fmtH(x.median), fmtH(x.p75))).join("\n");
+      return `<div class="sm"${tip(t("c_wbl_tip") + "\n\n" + detail)}>${esc(t("c_wbl_head"))}${items.join(" · ")}</div>`;
+    })();
     const pkey = c.name + "|" + name, folded = !shownOf(name);
     return `<div class="pie" draggable="true" data-pie="${esc(pkey)}">`
       + `<button class="pie-mv" data-pie-move="${esc(pkey)}" data-to="${folded ? "show" : "fold"}" title="${esc(t(folded ? "pie_to_show" : "pie_to_fold"))}">${folded ? "↑" : "↓"}</button>`
       + `${pie}<div class="pt"><div><b class="pn"${hcol ? ` style="color:${hcol}"` : ""}${nameTip ? tip(nameTip) : ""}>${esc(name)}</b></div>${hrLine}<div class="sm">${jobLine}</div>${useLine}`
-      + `${bits.length ? `<div class="sm">${esc(bits.join(" · "))}</div>` : ""}</div></div>`;
+      + `${bits.length ? `<div class="sm">${esc(bits.join(" · "))}</div>` : ""}${wblLine}</div></div>`;
   });
   const isUsed = names.map(shownOf);
   const moreKey = c.name + "|\u0002pies", moreOpen = treeIsOpen(moreKey, false), nMore = isUsed.filter(x => !x).length;

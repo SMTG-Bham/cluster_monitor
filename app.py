@@ -861,6 +861,7 @@ class Backend:
         with self.lock:
             clusters, jobs, errors = [], [], []
             used = self.used_partitions()
+            by_limit = self.wait_by_limit()
             for c in self.clusters():
                 name = c["name"]
                 r = self.results.get(name)
@@ -896,6 +897,8 @@ class Backend:
                     "ssh": self.ssh_summary(name),
                     "show_partitions": list(c.get("show_partitions") or []),
                     "fold_partitions": list(c.get("fold_partitions") or []),
+                    # 我的 job 按申请时限分组的实际等待（差别明显的分区才有）：饼图旁边"过去按时限"那行
+                    "wait_by_limit": by_limit.get(name),
                     "used_partitions": sorted(used.get(name, set())
                                               | {p for j in r.get("jobs", {}).values()
                                                  for p in (j.get("partition") or "").split(",") if p}),
@@ -1097,6 +1100,18 @@ class Backend:
             elif not cur["start"]:
                 cur["note"] = (cur["note"] + " " + line.strip()).strip()[:200]
         return rows, None
+
+    def wait_by_limit(self):
+        """waitlog.wait_by_limit 的结果，按 waitlog 的行数缓存（get_state 调得很勤）"""
+        if not self.waitlog:
+            return {}
+        with self.waitlog.lock:
+            key = (len(self.waitlog.rows), datetime.now().strftime("%Y%m%d%H"))
+            if getattr(self, "_wbl_key", None) == key:
+                return self._wbl
+            rows = list(self.waitlog.rows.values())
+        self._wbl_key, self._wbl = key, waitlog.wait_by_limit(rows)
+        return self._wbl
 
     def used_partitions(self):
         """waitlog 里记过的我的 job 用过 / 申请过的分区：{集群: {分区}}（没开 waitlog 时为空）"""

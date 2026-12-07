@@ -594,6 +594,42 @@ def quantile(sorted_vals, q):
     return round(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (pos - lo), 3)
 
 
+def wait_by_limit(rows, now=None, days=60, min_n=10, min_batches=5, ratio=3.0, min_gap_h=1.0):
+    """按申请时限分组的实际等待（从可以排队算起），给饼图旁边那行"过去按时限"用：
+    {集群: {分区: [{"limit_h", "n", "batches", "median", "p75"}, ...（按时限从短到长）]}}。
+    只看最近 days 天可以排队、已经开始的 job。一起交的一批（可以排队的时间在同一个半小时里）等得几乎一样，
+    所以按批算：每批取中位数，再取各批的中位数 / P75；每组至少 min_n 个 job、min_batches 批。一个分区至少两组，
+    而且最慢那组是最快那组的 ratio 倍以上、差 min_gap_h 小时以上才给（差别不大就不占地方）。
+    不是对照实验：不同时限的 job 往往不是同一时段交的，只作参考"""
+    now = now or datetime.now()
+    since = now - timedelta(days=days)
+    groups = {}
+    for r in rows:
+        w, lim = to_float(r.get("wait_from_eligible_h")), to_float(r.get("time_limit_h"))
+        el = parse_ts(r.get("eligible") or r.get("submit"))
+        if r.get("censored") != "0" or w is None or not lim or not el or el < since:
+            continue
+        part = (r.get("run_partition") or r.get("partition") or "").split(",")[0].strip()
+        if part:
+            (groups.setdefault((r.get("cluster", ""), part), {}).setdefault(round(lim, 1), {})
+             .setdefault(int(el.timestamp() // 1800), []).append(max(w, 0.0)))
+    out = {}
+    for (c, part), by in groups.items():
+        rows_ = []
+        for lim, batches in sorted(by.items()):
+            meds = sorted(quantile(sorted(ws), .5) for ws in batches.values())
+            n = sum(len(ws) for ws in batches.values())
+            if n >= min_n and len(meds) >= min_batches:
+                rows_.append({"limit_h": lim, "n": n, "batches": len(meds),
+                              "median": quantile(meds, .5), "p75": quantile(meds, .75)})
+        if len(rows_) < 2:
+            continue
+        meds = [x["median"] for x in rows_]
+        if max(meds) >= ratio * max(min(meds), 0.05) and max(meds) - min(meds) >= min_gap_h:
+            out.setdefault(c, {})[part] = rows_
+    return out
+
+
 # ---------------- 大小上限 / 定期备份 ----------------
 BACKUP_RE = re.compile(r"^waitlog-(\d{8}-\d{6})\.tar\.gz$")
 
