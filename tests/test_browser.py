@@ -159,6 +159,10 @@ class BrowserTest(unittest.TestCase):
         # 同一个 QoS（normal，cpu=512）的额度被 gpu 分区里在跑的 job（8 核）占着：cpu 这圈里 8 核标红
         red = p.js("document.querySelectorAll('[data-pie=\"demo2|cpu\"] circle[stroke=\"var(--bad)\"]').length")
         self.assertEqual(red, 1)
+        # 额度里还能再要的：512 − 在跑 72 − 排队 64 = 376 核（金色）
+        gold = p.js("""(() => { const c = document.querySelector('[data-pie="demo2|cpu"] circle[stroke="var(--gold)"]');
+                       return c ? c.dataset.tip.split('\\n')[0] : null; })()""")
+        self.assertIn("376 / 768", gold)
         self.assertEqual(p.errors, [])
 
     def test_pies_grouped_by_qos(self):

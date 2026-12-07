@@ -19,8 +19,9 @@ to each heading switches that section to the tables (remembered per browser). Ho
 
   The percentage in the middle is "in use" out of what can be used (red left out), and stays at 99% or below while
   anything is idle. On clusters that hide node usage (no `sinfo`) the ring uses the partition's total from
-  `scontrol` (cores, or cards for GPU partitions): green = yours, red = the part of the QoS's shared per-user quota
-  that your jobs in other partitions already hold, dark blue = unknown (used by others or idle), and the centre is
+  `scontrol` (cores, or cards for GPU partitions): green = yours, gold = how much more your QoS quota lets you ask
+  for on this node type (limit − running − queued; whether nodes are idle isn't visible, so it doesn't animate),
+  red = the part of the QoS's shared per-user quota that your jobs in other partitions already hold, dark blue = unknown (used by others or idle), and the centre is
   your share. Without even a total, it shows your per-user quota in that QoS: green = running, yellow =
   queued (faint = the same QoS in other partitions), grey = quota still free.
 
