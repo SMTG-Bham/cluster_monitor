@@ -7,12 +7,16 @@
 The QoS cards, Wait prediction, Jobs and Wait history sections show charts by default; the **Details** button next
 to each heading switches that section to the tables (remembered per browser). Hover any mark for its numbers.
 - QoS cards: node usage per partition with your counts and the expected wait. Each ring, clockwise from 12 o'clock:
-  green = your running jobs (one segment per job; thinner = less of its time limit left, on a log scale so a job
-  about to end is still visible), gold = idle and within your limits (it keeps filling clockwise; the slower it fills, the
-  more jobs would be ahead of a job you submit now), grey = idle but beyond your limits, dark red = idle but set aside
-  by Slurm for higher-priority queued jobs (you can't use it either), blue = other users, red = down / drained / maintenance (nodes in a
-  maintenance or other reservation don't count as idle). For Slurm clusters that show other users' jobs, a **position** strip per
-  partition (where your queued jobs stand) over a histogram of other users' priorities.
+  - green = your running jobs: one segment per job, thinner = less of its time limit left (on a log scale, so a job
+    about to end is still visible), each segment shrinking back to the part left and springing out again;
+  - gold = idle and within your limits: it keeps filling clockwise, and the slower it fills, the more jobs would be
+    ahead of a job you submit now;
+  - grey = idle but beyond your limits; blue = other users;
+  - red = unusable: down, drained, in maintenance or a reservation, or idle that Slurm has set aside for
+    higher-priority queued jobs.
+
+  For Slurm clusters that show other users' jobs, a **position** strip per partition (where your queued jobs stand)
+  over a histogram of other users' priorities.
 - Wait prediction: what the page predicted for each job vs how long it actually waited.
 - Jobs: a timeline, one row per name group: running time (faded = left until the time
   limit) and the predicted start window; click a row to jump to it in the table.

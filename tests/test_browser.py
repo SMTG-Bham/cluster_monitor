@@ -114,10 +114,11 @@ class BrowserTest(unittest.TestCase):
         self.assertFalse(p.js("!!document.querySelector('.viz .blink')"))
         # 绿色（我在跑的）按 job 分段，粗细 = 剩余时间：1001 跑了 1h / 48h，几乎满粗（11 × 0.997）
         w = p.js("""(() => { const g = [...document.querySelectorAll('#ovGrid [data-pie="demo|cpu"] circle')]
-                       .filter(c => c.getAttribute('stroke') === 'var(--ok)');
+                       .filter(c => c.getAttribute('stroke') === 'var(--ok)' && c.classList.contains('gshrink'));
                      return g.map(c => parseFloat(getComputedStyle(c).strokeWidth)); })()""")
         self.assertEqual(len(w), 1)
         self.assertAlmostEqual(w[0], 10.97, places=1)
+        self.assertEqual(p.js("getComputedStyle(document.querySelector('.gshrink')).animationName"), "greenShrink")
         self.assertEqual(p.errors, [])
 
     def test_backfill_out_of_reach_note(self):

@@ -38,7 +38,7 @@ WIDTH = 1160   # CSS px: three pies per row with the text unwrapped
 SCALE = 2
 
 # clusterB: standard (mine green: one job nearly done = thin, one just started = thick; idle within my limit gold;
-# one node set aside by Slurm for a higher-priority job = dark red; others blue; drained nodes red),
+# one node set aside by Slurm for a higher-priority job and drained nodes red; others blue),
 # himem (full, mine queued), debug (mostly idle)
 B = copy.deepcopy(fc.SECTIONS)
 SQ = "{id}|{p}|{name}|alice|{st}|{el}|{tl}|1|{r}|normal|{sub}|{start}|{c}|N/A|/home/alice/proj/{name}|{pr}|(null)|4000M"
@@ -95,9 +95,10 @@ B["BL_JOBS"] = [
 ]
 
 
-# keep only the card headers and the pies; stop the gold fill where the ring is full
+# keep only the card headers and the pies; stop the gold fill where it is full and the green before it shrinks
 ONLY_PIES = """(() => {
-  document.getAnimations().forEach(a => { a.pause(); a.currentTime = a.effect.getComputedTiming().duration * 0.7; });
+  document.getAnimations().forEach(a => { a.pause();
+    a.currentTime = a.animationName === 'greenShrink' ? 0 : a.effect.getComputedTiming().duration * 0.7; });
   document.querySelectorAll('#ovGrid .card').forEach(card => {
     card.querySelectorAll(':scope > .card-foot, :scope > details').forEach(e => e.style.display = 'none');
     const v = card.querySelector(':scope > .viz');
