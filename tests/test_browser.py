@@ -156,6 +156,9 @@ class BrowserTest(unittest.TestCase):
                        return [[...pie.querySelectorAll('svg text')].map(e => e.textContent),
                                pie.querySelectorAll('circle[stroke="var(--c-unknown)"]').length]; })()""")
         self.assertEqual(txt, [["8%", "mine"], 1])
+        # 同一个 QoS（normal，cpu=512）的额度被 gpu 分区里在跑的 job（8 核）占着：cpu 这圈里 8 核标红
+        red = p.js("document.querySelectorAll('[data-pie=\"demo2|cpu\"] circle[stroke=\"var(--bad)\"]').length")
+        self.assertEqual(red, 1)
         self.assertEqual(p.errors, [])
 
     def test_pies_grouped_by_qos(self):

@@ -742,6 +742,8 @@ const I18N = {
     view_details: "详细数据", view_charts: "图表",
     c_alloc: "在用", c_idle: "空闲", c_down: "宕机 / 维护", c_mine_use: "我在跑的占用", c_others_use: "别人在用",
     c_down_tip: "用不了的：宕机、drain、维护或预约中的节点，以及 Slurm 已经留给优先级更高的排队 job 的空闲",
+    c_quota_else_short: "额度被你在别的分区用掉了", c_quota_else: q => `${q} 的每人额度几个分区共用，被你在别的分区跑的 job 占掉的这部分，这里也用不了`,
+    c_quota_else_n: (n, u, q) => `${q} 的额度被别的分区占掉 ${n} ${u}`, c_nodes_eq: n => `（约 ${n} 个节点）`,
     c_unknown: "不知道（别人在用，或者空着）", c_mine_sub: "我占", c_mine_of: (m, tot, u) => `我占 ${m} / ${tot} ${u}`,
     c_unknown_tip: "这个集群不让用 sinfo，看不到别人在用多少：只知道分区一共多少（scontrol）和你自己的",
     c_q_run_here: "这个分区里我在跑的", c_q_wait_here: "这个分区里我排队的", c_q_run_else: "同一个 QoS 在别的分区跑的",
@@ -992,6 +994,8 @@ const I18N = {
     view_details: "Details", view_charts: "Charts",
     c_alloc: "allocated", c_idle: "idle", c_down: "down / drained / maintenance", c_mine_use: "used by my running jobs", c_others_use: "used by others",
     c_down_tip: "Unusable: nodes that are down, drained, in maintenance or reserved, and idle that Slurm has set aside for higher-priority queued jobs",
+    c_quota_else_short: "quota used by your jobs in other partitions", c_quota_else: q => `${q}'s per-user quota is shared by these partitions; the part your jobs in other partitions hold can't be used here`,
+    c_quota_else_n: (n, u, q) => `${n} ${u} of ${q}'s quota held in other partitions`, c_nodes_eq: n => ` (about ${n} nodes)`,
     c_unknown: "unknown (used by others, or idle)", c_mine_sub: "mine", c_mine_of: (m, tot, u) => `mine ${m} / ${tot} ${u}`,
     c_unknown_tip: "sinfo isn't allowed on this cluster, so other users' usage isn't visible: only the partition's total (scontrol) and yours",
     c_q_run_here: "mine running in this partition", c_q_wait_here: "mine queued in this partition", c_q_run_else: "same QoS, running in other partitions",
@@ -1463,14 +1467,15 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       + `<text x="${cxy}" y="${cxy + 3 * fs}" text-anchor="middle" style="fill:${pctColor || "var(--text)"};font-size:${Math.max(15 * fs, 11)}px;font-weight:600">${pct}%</text>`
       + `<text x="${cxy}" y="${cxy + 3 * fs + Math.max(12 * fs, 10)}" text-anchor="middle" style="font-size:${Math.min(Math.max(10 * fs, 9), 13)}px">${esc(o.sub || t("c_used_pct"))}</text>`);
   };
-  const totalRing = (name, tot, mineU, uLabel, runs) => {
+  const totalRing = (name, tot, mineU, uLabel, runs, red = 0, redTip = "") => {
     const CC = 2 * Math.PI * R, cxy = SZ / 2, L_ = d => d / 360 * CC, m = Math.min(mineU, tot);
-    const vals = [m, tot - m], deg = minAngles(vals, 30), gap = m && m < tot ? 2 : 0;
+    const vals = [m, red, tot - m - red], deg = minAngles(vals, 30), gap = vals.filter(v => v > 0).length > 1 ? 2 : 0;
     const arc = (len, off, col, tipS, cls, style) => `<circle${cls ? ` class="${cls}"` : ""}${style ? ` style="${style}"` : ""} cx="${cxy}" cy="${cxy}" r="${R}" fill="none" stroke="${col}" stroke-width="${SW}"`
       + ` stroke-dasharray="${Math.max(len, 1.5)} ${CC}" stroke-dashoffset="${-off}" transform="rotate(-90 ${cxy} ${cxy})"${tip(tipS)}/>`;
     let arcs = "";
     if (deg[0]) arcs += greenArcs(arc, runs, L_(deg[0]) - gap, 0, SW, t("c_pie_tip", name, t("c_mine_use"), m, tot, uLabel));
-    if (deg[1]) arcs += arc(L_(deg[1]) - gap, L_(deg[0]), "var(--c-unknown)", t("c_pie_tip", name, t("c_unknown"), tot - m, tot, uLabel) + "\n" + t("c_unknown_tip"));
+    if (deg[1]) arcs += arc(L_(deg[1]) - gap, L_(deg[0]), "var(--bad)", t("c_pie_tip", name, t("c_quota_else_short"), red, tot, uLabel) + "\n" + redTip);
+    if (deg[2]) arcs += arc(L_(deg[2]) - gap, L_(deg[0] + deg[1]), "var(--c-unknown)", t("c_pie_tip", name, t("c_unknown"), tot - m - red, tot, uLabel) + "\n" + t("c_unknown_tip"));
     const x = 100 * m / tot, pct = !m ? "0%" : x < 1 ? "<1%" : Math.round(x) + "%";
     return svg(SZ, SZ, arcs
       + `<text x="${cxy}" y="${cxy + 3}" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:600">${pct}</text>`
@@ -1572,8 +1577,17 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     } else if ((unit === "gpu" ? (p.gpus || {}).total : (p.cpus || {}).total)){
       // 只知道总数（bluebear：没有 sinfo，scontrol 给了每个分区的总核数 / 卡数）：绿 = 我在跑的，其余深蓝 = 不知道（别人在用还是空着）
       const tot = unit === "gpu" ? p.gpus.total : p.cpus.total, mineU = mu[unit] || 0;
-      pie = totalRing(name, tot, mineU, unitLabel, runsOf(unit));
-      useLine = `<div class="sm">${esc(t("c_mine_of", Math.min(mineU, tot), tot, unitLabel))}</div>`;
+      // 同一个 QoS 的额度几个分区共用：被我在别的分区跑的 job 占掉的那部分，这里也用不了（红）
+      let red = 0, redTip = "";
+      if (h && !h.unlimited && h.ukey === unit){
+        const runHere = (mu.runs || []).filter(r => r.j.qos === h.qos).reduce((x, r) => x + jobRes(r.j, unit), 0);
+        red = Math.min(Math.max(h.run - runHere, 0), h.lim, tot - Math.min(mineU, tot));
+        const perNode = unit === "cpu" && p.nodes && p.nodes.total ? p.cpus.total / p.nodes.total : 0;
+        redTip = t("c_quota_else", h.qos) + (red && perNode ? t("c_nodes_eq", +(red / perNode).toFixed(1)) : "");
+      }
+      pie = totalRing(name, tot, mineU, unitLabel, runsOf(unit), red, redTip);
+      useLine = `<div class="sm">${esc(t("c_mine_of", Math.min(mineU, tot), tot, unitLabel))}</div>`
+        + (red ? `<div class="sm n-never">${esc(t("c_quota_else_n", red, unitLabel, h.qos))}</div>` : "");
     } else if (h && !h.unlimited && h.lim){
       // 看不到节点占用（比如 bluebear 不让用 sinfo），但有每人额度：圆环 = 额度。实色 = 这个分区里我在跑（绿）/ 排队（黄）的，
       // 淡色 = 同一个 QoS 在别的分区的，灰 = 额度里还空着的
