@@ -88,9 +88,9 @@ B["BL_JOBS"] = [
 ]
 
 
-# keep only the card headers and the pies; stop the gold blink on its brightest frame
+# keep only the card headers and the pies; stop the gold fill where the ring is full
 ONLY_PIES = """(() => {
-  document.getAnimations().forEach(a => { a.pause(); a.currentTime = 0; });
+  document.getAnimations().forEach(a => { a.pause(); a.currentTime = a.effect.getComputedTiming().duration * 0.7; });
   document.querySelectorAll('#ovGrid .card').forEach(card => {
     card.querySelectorAll(':scope > .card-foot, :scope > details').forEach(e => e.style.display = 'none');
     const v = card.querySelector(':scope > .viz');

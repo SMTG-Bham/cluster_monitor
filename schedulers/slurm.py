@@ -232,6 +232,10 @@ class Slurm(Scheduler):
             # sinfo 有已用 / 空闲就用 sinfo 的，没有就保留 scontrol 的总数
             row["nodes"] = split_counts(nodes) or row.get("nodes")
             row["cpus"] = split_counts(cpus) or row.get("cpus")
+        # 有每节点的数据：节点 / 核数按每节点重算（维护中、留给别人的不算空闲）
+        for name, e in cpu_counts(sections.get("PGPU", [])).items():
+            if name in rows and rows[name].get("cpus") is not None and e["cpus"]["total"]:
+                rows[name].update(e)
         for name, g in gpu_counts(sections.get("PGPU", [])).items():
             if name in rows:
                 rows[name]["gpus"] = g
@@ -378,7 +382,18 @@ def parse_load(lines, by="qos"):
 
 # 节点状态（去掉 * ~ # $ - 之类的后缀）：这些状态的节点新 job 用不了
 UNAVAILABLE = {"down", "drain", "drained", "drng", "draining", "fail", "failg", "failing", "maint",
-               "inval", "resv", "reserved", "unk", "unknown", "npc", "plnd", "boot", "futr", "future"}
+               "inval", "resv", "reserved", "unk", "unknown", "npc", "boot", "futr", "future"}
+
+
+def node_avail(state):
+    """sinfo 的节点状态 -> "down"（用不了：宕机 / drain / 维护 / 预约，带 $ = 在维护预约里）、
+    "planned"（机器是好的，但 Slurm 已经把它留给优先级更高的排队 job：后缀 - 或 plnd，23.02 起才有）、"ok"
+    """
+    s = state.strip().lower()
+    base = re.sub(r"[^a-z]", "", s)
+    if base in UNAVAILABLE or "$" in s:
+        return "down"
+    return "planned" if base == "plnd" or s.endswith("-") else "ok"
 
 
 def gpu_counts(lines):
@@ -394,14 +409,39 @@ def gpu_counts(lines):
         if not total:
             continue
         busy = min(backlog.parse_gpu(used)[1], total)
-        g = out.setdefault(part.rstrip("*"), {"alloc": 0, "idle": 0, "other": 0, "total": 0})
+        g = out.setdefault(part.rstrip("*"), {"alloc": 0, "idle": 0, "planned": 0, "other": 0, "total": 0})
         # 同一个分区里混着几种卡（Sulis 的 gpulowpri = A100 + L40）：再按卡的型号分开记一份，网页上每种卡一个饼
-        t = g.setdefault("by_type", {}).setdefault(gtype or "gpu", {"alloc": 0, "idle": 0, "other": 0, "total": 0})
-        down = re.sub(r"[^a-z]", "", state.lower()) in UNAVAILABLE
+        t = g.setdefault("by_type", {}).setdefault(gtype or "gpu", {"alloc": 0, "idle": 0, "planned": 0, "other": 0, "total": 0})
+        free = {"down": "other", "planned": "planned"}.get(node_avail(state), "idle")
         for x in (g, t):
             x["total"] += total
             x["alloc"] += busy
-            x["other" if down else "idle"] += total - busy
+            x[free] += total - busy
+    return out
+
+
+def cpu_counts(lines):
+    """sinfo -N 每节点一行（PGPU 那条）-> {分区: {"nodes": {...}, "cpus": {...}}}，每个都是 alloc / idle / planned / other / total。
+    分区汇总（sinfo %F %C）把维护中、预约中、留给别人的节点上的核也算成空闲，所以有每节点的数据时用这个：
+    用不了的节点（node_avail = down）空着的核算 other，留给别人的（planned）单独算，剩下的才是真的空闲"""
+    out = {}
+    for line in lines:
+        f = [x.strip() for x in line.split("|")]
+        if len(f) < 6:
+            continue
+        c = split_counts(f[5])
+        if not c:
+            continue
+        a, base = node_avail(f[4]), re.sub(r"[^a-z]", "", f[4].lower())
+        e = out.setdefault(f[1].rstrip("*"), {k: {"alloc": 0, "idle": 0, "planned": 0, "other": 0, "total": 0}
+                                              for k in ("nodes", "cpus")})
+        cpus, nodes = e["cpus"], e["nodes"]
+        cpus["total"] += c["total"]
+        cpus["alloc"] += c["alloc"]
+        cpus["other"] += c["other"]
+        cpus[{"down": "other", "planned": "planned"}.get(a, "idle")] += c["idle"]
+        nodes["total"] += 1
+        nodes["other" if a == "down" else ("planned" if a == "planned" else "idle") if base in ("idle", "plnd") else "alloc"] += 1
     return out
 
 
@@ -417,11 +457,12 @@ def node_kinds(lines):
         if not c:
             continue
         st = re.sub(r"[^a-z]", "", f[4].lower())
+        st = "down" if node_avail(f[4]) == "down" or st == "plnd" else st   # plnd 在这里照旧算 down（8786 /capacity 的口径不变）
         k = out.setdefault(f[1].rstrip("*"), {}).setdefault(c["total"], {"nodes": 0, "idle": 0, "mix": 0, "alloc": 0, "down": 0,
                                                                         "cpus_idle": 0, "cpus_total": 0})
         k["nodes"] += 1
         k["cpus_total"] += c["total"]
-        if st in UNAVAILABLE:
+        if st == "down":
             k["down"] += 1
         else:
             k["cpus_idle"] += c["idle"]
@@ -580,12 +621,25 @@ def parse_fairshare(sections, jobs):
         if r["priority"] > e["priority"]:  # 分区因子不同时各分区优先级不一样，记最高的那个
             e.update(priority=r["priority"], factors={k: r[k] for k in PRIO_FACTORS})
     my_fs = max([r["fairshare"] for r in rows if r["user"] in me] or [0])
+    if not my_fs and weights.get("fairshare"):   # 我没有排队的 job：用 sshare 的 FairShare 系数 × 权重
+        my_fs = round(max([a.get("fairshare") or 0 for a in accounts if a.get("user")] or [0]) * weights["fairshare"])
     # 每个分区别人参与排序的 job：几个、几个人、优先级中位数（和你的比）
     parts = {p: {"competing": len(keys), "users": len(best[p]), "median": -keys[len(keys) // 2][0],
                  "hist": prio_hist([-k[0] for k in keys])}
              for p, keys in queue.items()}
+    # 假如现在新交一个：优先级估计 = 我在这个分区排队的 job 去掉排队时长那一项（新 job 是 0）；没有的话
+    # = 我的 fairshare 分 + 这个分区里别人 job 除 fairshare 和排队时长以外各项的中位数（QoS、分区因子……）。
+    # 排在它前面的 = 别人参与排序的 job 里优先级比它高的（网页上金色填充的快慢）
+    by_part, new_job = {}, {}
+    for r in rows:
+        by_part.setdefault(r["pname"], []).append(r)
+    for p, rs in by_part.items():
+        mine_p = [r["priority"] - r["age"] for r in rs if r["user"] in me]
+        rest = sorted(r["priority"] - r["fairshare"] - r["age"] for r in rs if r["user"] not in me)
+        est = max(mine_p) if mine_p else my_fs + (rest[len(rest) // 2] if rest else 0)
+        new_job[p] = {"priority": est, "ahead": bisect_left(queue.get(p, []), (-est,))}
     return {"accounts": accounts, "weights": weights, "sees_others": bool(users),
             "users": {"with_pending": len(users), "higher_fairshare": sum(v > my_fs for v in users.values()),
                       "my_fairshare_points": my_fs},
-            "partitions": parts, "jobs": out,
+            "partitions": parts, "jobs": out, "new_job": new_job,
             "order": {p: [jid for _, jid in sorted(v)] for p, v in order.items()}}  # 给 worst_case 用，app.py 用完删掉

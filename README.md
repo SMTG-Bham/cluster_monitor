@@ -32,7 +32,7 @@ first).
 
 <p align="center"><img src="docs/img/pies.png" alt="Two cluster cards with one ring per partition"></p>
 <p align="center"><sub>Demo data. One ring per partition: green = your running jobs, gold = idle and within your
-limits (you could use it now), blue = other users, red = down or drained.</sub></p>
+limits (you could use it now; it fills faster when fewer jobs are ahead of you), blue = other users, red = down or drained.</sub></p>
 
 You get:
 

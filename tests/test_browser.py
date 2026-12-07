@@ -104,6 +104,16 @@ class BrowserTest(unittest.TestCase):
         p.wait("!!document.querySelector('#ovGrid [data-refresh=\"demo\"]')")   # 页面重画比接口晚一点
         self.assertEqual(self.state()["cards"], ["demo", "demo2"])
 
+    def test_gold_fills_at_queue_speed(self):
+        p = self.load()
+        # demo 的 cpu：新交一个 job 前面有 2 个（bob 5000、carol 3000 > 我的 2500 − 排队时长 100）→ 1.6 + log2(3) 秒一轮
+        dur = p.js("""(() => { const pie = document.querySelector('#ovGrid [data-pie="demo|cpu"] .gfill');
+                     return pie ? getComputedStyle(pie).getPropertyValue('--dur').trim() : null; })()""")
+        self.assertEqual(dur, "3.18s")
+        self.assertEqual(p.js("getComputedStyle(document.querySelector('.gfill')).animationName"), "goldFill")
+        self.assertFalse(p.js("!!document.querySelector('.viz .blink')"))
+        self.assertEqual(p.errors, [])
+
     def test_search_icon(self):
         p = self.load()
         is_open = "document.getElementById('srch').classList.contains('open')"

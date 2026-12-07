@@ -359,7 +359,7 @@
   #pieZoom.pinned{pointer-events:auto;}
   #pieZoom svg text{font-family:inherit;fill:var(--muted);}
   @keyframes goldPulse2{50%{opacity:.35;}}
-  #pieZoom .blink{animation:goldPulse2 1.6s ease-in-out infinite;}
+  #pieZoom .gfill{animation:goldFill var(--dur,4s) cubic-bezier(.4,0,.2,1) infinite;}
   #pieZoom h4{margin:0 0 6px;font-size:13px;}
   #pieZoom .zr{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:4px 0;}
   #pieZoom table{width:auto;font-size:12px;} #pieZoom td{padding:2px 8px 2px 0;border:none;}
@@ -381,9 +381,12 @@
   .h-orange{color:var(--orange) !important;}
   .full-tag.tag-orange{color:var(--on-fill);background:var(--orange);border-color:var(--orange);font-weight:600;}
   @keyframes goldPulse{50%{opacity:.35;}}
-  .viz .blink{animation:goldPulse 1.6s ease-in-out infinite;}
+  /* 金色 = 空着、我现在交就能用上：顺时针一圈圈往里填，一轮的时间（--dur）跟着"新交一个 job 前面排着几个"走 */
+  @keyframes goldFill{0%{stroke-dasharray:0 var(--cc);} 55%,85%{stroke-dasharray:var(--len) var(--cc);opacity:1;} 100%{stroke-dasharray:var(--len) var(--cc);opacity:0;}}
+  .viz .gfill{animation:goldFill var(--dur,4s) cubic-bezier(.4,0,.2,1) infinite;}
   .viz .legend i.blink{animation:goldPulse 1.6s ease-in-out infinite;}
-  @media (prefers-reduced-motion: reduce){ .viz .blink, .viz .legend i.blink{animation:none;} }
+  @media (prefers-reduced-motion: reduce){ .viz .gfill, #pieZoom .gfill, .viz .legend i.blink{animation:none;} }
+  .viz .pie .pt .n-plan{color:var(--rk-others-fg, var(--muted));}
   .viz .pie .pt .nr{color:var(--bad);} .viz .pie .pt .nh{color:var(--held);}
   .viz .small-multiples{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px 18px;}
   #vizTip{position:fixed;pointer-events:none;background:var(--panel2);border:1px solid var(--border);border-radius:6px;
@@ -722,6 +725,9 @@ const I18N = {
     ml_n_tip: "这个 QoS + 分区历史上开始过几批 job（一起交的算一批；少于 3 批的预测不可靠，排在后面）",
     view_details: "详细数据", view_charts: "图表",
     c_alloc: "在用", c_idle: "空闲", c_down: "宕机 / 维护", c_mine_use: "我在跑的占用", c_others_use: "别人在用",
+    c_planned: "空着、但 Slurm 已经留给优先级更高的排队 job（时限够短的话可能插得进去）", c_planned_short: "留给排队的",
+    c_fill_tip: (a, p) => `金色填充的快慢 = 现在新交一个 job 前面排着几个：${a} 个${p !== null && p !== undefined ? `（估计优先级 ${kFmt(p)}）` : ""}。越慢越难轮到；粗估`,
+    c_fill_unknown: "这个集群看不到别人的排队，金色填充是固定速度，不代表排队快慢",
     c_pie_log: "扇区按对数比例（很小的部分也看得见），实际数字见右边和悬停提示", c_used_pct: "在用",
     c_free_use: "空着、我现在交就能用上（额度 − 我在跑的）", c_blocked: "空着、但我的额度不够用不上",
     c_gpus: "GPU", c_no_gpus: "还没有 GPU 占用数据（刷新一次后显示）", hr_unlimited: "没有上限", hr_left: (n, u) => `还能再用 ${n} ${u}`, hr_full: "额度用满",
@@ -953,7 +959,10 @@ const I18N = {
     auto_next: s => `Next auto refresh: ${s}`,
     ml_n_tip: "Batches of jobs that started in this QoS + partition before (jobs submitted together = one batch; under 3 = unreliable, sorted last)",
     view_details: "Details", view_charts: "Charts",
-    c_alloc: "allocated", c_idle: "idle", c_down: "down / drained", c_mine_use: "used by my running jobs", c_others_use: "used by others",
+    c_alloc: "allocated", c_idle: "idle", c_down: "down / drained / maintenance", c_mine_use: "used by my running jobs", c_others_use: "used by others",
+    c_planned: "idle, but Slurm has already set it aside for higher-priority queued jobs (a short enough job may still fit in)", c_planned_short: "set aside for the queue",
+    c_fill_tip: (a, p) => `The gold fills at a speed set by how many jobs would be ahead of a job you submit now: ${a}${p !== null && p !== undefined ? ` (estimated priority ${kFmt(p)})` : ""}. Slower = less likely to get it; rough`,
+    c_fill_unknown: "Other users' jobs aren't visible on this cluster, so the gold fills at a fixed speed that says nothing about the queue",
     c_pie_log: "slices are log-scaled so tiny shares stay visible; real numbers on the right and on hover", c_used_pct: "in use",
     c_free_use: "idle, and I could use it now (my limit − my running)", c_blocked: "idle, but beyond my limit",
     c_gpus: "GPUs", c_no_gpus: "no GPU usage data yet (shows after the next refresh)", hr_unlimited: "no limit", hr_left: (n, u) => `${n} ${u} left`, hr_full: "limit reached",
@@ -1262,13 +1271,14 @@ function showZoom(key, rect, pinned){
   const body = z.rings.map(r => {
     const n = r.n, m = Math.min(r.mine, n.alloc), gold = Math.min(n.idle, r.free), others = Math.max(n.alloc - r.mine, 0);
     const tbl = `<table>${row("var(--ok)", t("c_mine_use"), m, n.total)}${row("var(--gold)", t("c_free_use"), gold, n.total)}`
-      + `${row("var(--c-idle)", t("c_blocked"), n.idle - gold, n.total)}${row("var(--c1)", t("c_others_use"), others, n.total)}`
-      + `${row("var(--bad)", t("c_down"), n.other || 0, n.total)}</table>`;
-    return `<div class="zr">${z.donut(r.name, n, z.unit, r.mine, r.free, z.hcol, {R: 62, SW: 20, exact: true, sub: r.short || t("c_used_pct")})}`
+      + `${row("var(--c-idle)", t("c_blocked"), n.idle - gold, n.total)}${row("var(--rk-others)", t("c_planned"), n.planned || 0, n.total)}`
+      + `${row("var(--c1)", t("c_others_use"), others, n.total)}${row("var(--bad)", t("c_down"), n.other || 0, n.total)}</table>`;
+    return `<div class="zr">${z.donut(r.name, n, z.unit, r.mine, r.free, z.hcol, {R: 62, SW: 20, exact: true, sub: r.short || t("c_used_pct"), ...(z.fill || {})})}`
       + `<div>${r.label ? `<b>${esc(r.label)}</b> ` : ""}<span class="muted">${n.total} ${esc(z.unit)}</span>${tbl}</div></div>`;
   }).join("");
   zoomEl.innerHTML = `<h4>${esc(z.title)}</h4>${body}`
     + (z.rings.length > 1 ? `<div class="note2">${esc(t("z_types"))}${z.pendAny ? " · " + esc(t("z_pend_any", z.pendAny)) : ""}</div>` : "")
+    + (z.fill ? `<div class="note2">${esc(z.fill.fillTip)}</div>` : "")
     + `<div class="note2">${esc(t("z_exact"))}</div>`;
   zoomEl.classList.toggle("pinned", !!pinned);
   zoomEl.style.display = "block";
@@ -1355,12 +1365,13 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     const R = o.R || R0, SW = o.SW || SW0, SZ = 2 * (R + SW / 2) + 4, CC = 2 * Math.PI * R, fs = R / 30;
     const others = Math.max(n.alloc - mine, 0), m = Math.min(mine, n.alloc), gold = Math.min(n.idle, free);
     // 从 12 点顺时针：我在跑的（绿）→ 空闲（一整段：灰色底上从头填金色 = 我还能用上的，剩下灰色 = 超出额度）
-    // → 别人在用（蓝）→ 宕机 / drain（红）。金色和灰色在角度分配时各算一块，画的时候连成一段
-    const vals = [m, gold, n.idle - gold, others, n.other || 0];
+    // → 留给别人的（空着，但 Slurm 已经计划给优先级更高的排队 job：排位条里"别人排队的"那个颜色）
+    // → 别人在用（蓝）→ 宕机 / drain / 维护（红）。金色和灰色在角度分配时各算一块，画的时候连成一段
+    const vals = [m, gold, n.idle - gold, others, n.other || 0, n.planned || 0];
     const deg = minAngles(vals, o.exact ? 0 : 30);  // 卡片上每块（有的话）至少 30°，其余按实际比例；放大图按真实比例
     const gap = vals.filter(v => v > 0).length > 1 ? 2 : 0, cxy = SZ / 2;
     const L_ = d => d / 360 * CC;
-    const arc = (len, off, col, tipS, cls) => `<circle${cls ? ` class="${cls}"` : ""} cx="${cxy}" cy="${cxy}" r="${R}" fill="none" stroke="${col}" stroke-width="${SW}"`
+    const arc = (len, off, col, tipS, cls, style) => `<circle${cls ? ` class="${cls}"` : ""}${style ? ` style="${style}"` : ""} cx="${cxy}" cy="${cxy}" r="${R}" fill="none" stroke="${col}" stroke-width="${SW}"`
       + ` stroke-dasharray="${Math.max(len, 1.5)} ${CC}" stroke-dashoffset="${-off}" transform="rotate(-90 ${cxy} ${cxy})"${tip(tipS)}/>`;
     let off = 0, arcs = "";
     if (deg[0]){ arcs += arc(L_(deg[0]) - gap, off, "var(--ok)", t("c_pie_tip", name, t("c_mine_use"), m, n.total, unit)); off += L_(deg[0]); }
@@ -1369,9 +1380,14 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       const len = L_(deg[1] + deg[2]) - gap;
       arcs += arc(len, off, "var(--c-idle)", deg[2] ? t("c_pie_tip", name, t("c_blocked"), n.idle - gold, n.total, unit)
                                                      : t("c_pie_tip", name, t("c_free_use"), gold, n.total, unit));
-      if (deg[1]) arcs += arc(deg[2] ? L_(deg[1]) : len, off, "var(--gold)", t("c_pie_tip", name, t("c_free_use"), gold, n.total, unit), "blink");
+      if (deg[1]){
+        const gl = deg[2] ? L_(deg[1]) : len, ft = o.fillTip ? "\n" + o.fillTip : "";
+        arcs += arc(gl, off, "var(--gold)", t("c_pie_tip", name, t("c_free_use"), gold, n.total, unit) + ft, "gfill",
+                    `--len:${gl.toFixed(1)}px;--cc:${CC.toFixed(1)}px;--dur:${(o.dur || 4).toFixed(2)}s`);
+      }
       off += L_(deg[1] + deg[2]);
     }
+    if (deg[5]){ arcs += arc(L_(deg[5]) - gap, off, "var(--rk-others)", t("c_pie_tip", name, t("c_planned"), n.planned, n.total, unit)); off += L_(deg[5]); }
     if (deg[3]){ arcs += arc(L_(deg[3]) - gap, off, "var(--c1)", t("c_pie_tip", name, t("c_others_use"), others, n.total, unit)); off += L_(deg[3]); }
     if (deg[4]){ arcs += arc(L_(deg[4]) - gap, off, "var(--bad)", t("c_pie_tip", name, t("c_down"), n.other, n.total, unit)); off += L_(deg[4]); }
     const pct = n.total ? Math.round(n.alloc / n.total * 100) : 0;
@@ -1416,6 +1432,13 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
         + (h.unlimited ? ` ${esc(unitLabel)}` : ` <span class="${h.gold ? "gold" : ""}">${(h.run + h.wait < h.lim ? t("hr_lt", `<span class="big${h.gold ? " gold" : ""}">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))) : t("hr_ge", `<span class="big">${h.lim}</span>`, esc(ukeyLabel(h, unitLabel))))}</span>`) + `</div>`;
     }
     const zkey = c.name + "|" + name;
+    // 金色填充一轮的时间：新交一个 job 在这个分区前面排着几个（按优先级；等依赖 / 挂起 / 卡限额的不算）。
+    // 前面没人 1.6 秒，每多一倍 +1 秒，最慢 9 秒；看不到别人排队的集群固定 4 秒
+    // （分区里没人排队 = 前面 0 个；旧缓存里还没有 new_job 时当作不知道）
+    const fsAll = c.fairshare || {}, nj = fsAll.sees_others && fsAll.new_job ? fsAll.new_job[name] || {priority: null, ahead: 0} : null;
+    const fill = nj ? {dur: Math.min(1.6 + Math.log2(1 + nj.ahead), 9), fillTip: t("c_fill_tip", nj.ahead, nj.priority)}
+                    : {dur: 4, fillTip: t("c_fill_unknown")};
+    const plannedNote = x => x && x.planned ? ` · <span class="n-plan">${esc(t("c_planned_short"))} ${x.planned}</span>` : "";
     if (n){
       anyPie = true;
       const mine = mu[unit], types = unit === "gpu" && n.by_type ? Object.keys(n.by_type).sort((x, y) => n.by_type[y].total - n.by_type[x].total) : [];
@@ -1423,15 +1446,15 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       if (types.length >= 2){
         // 一个分区里有几种卡（Sulis gpulowpri = A100 + L40）：每种卡一个小圈，比合在一起好懂；额度是 QoS 的，几种卡共用
         const rings = types.map(ty => ({label: shortGpu(ty), n: n.by_type[ty], mine: (mu.gt || {})[ty] || 0, pend: pt[ty] || 0}));
-        pie = rings.map(r => donut(`${name} · ${r.label}`, r.n, unitLabel, r.mine, h ? h.free : 0, hcol, {R: 21, SW: 8, sub: r.label})).join("");
+        pie = rings.map(r => donut(`${name} · ${r.label}`, r.n, unitLabel, r.mine, h ? h.free : 0, hcol, {R: 21, SW: 8, sub: r.label, ...fill})).join("");
         useLine = rings.map(r => `<div class="sm">${esc(t("c_type_line", r.label, Math.min(r.mine, r.n.alloc), r.n.alloc, r.n.total, r.pend))}`
-          + `${r.n.other ? ` · <span class="n-never">${esc(t("c_down"))} ${r.n.other}</span>` : ""}</div>`).join("");
-        pieZoom[zkey] = {title: `${c.name} · ${name}`, unit: unitLabel, hcol, pendAny: pt[""] || 0,
+          + `${plannedNote(r.n)}${r.n.other ? ` · <span class="n-never">${esc(t("c_down"))} ${r.n.other}</span>` : ""}</div>`).join("");
+        pieZoom[zkey] = {title: `${c.name} · ${name}`, unit: unitLabel, hcol, pendAny: pt[""] || 0, fill,
                          rings: rings.map(r => ({label: r.label, short: r.label, name: `${name} · ${r.label}`, n: r.n, mine: r.mine, free: h ? h.free : 0}))};
       } else {
-        pie = donut(name, n, unitLabel, mine, h ? h.free : 0, hcol);
-        useLine = `<div class="sm">${esc(t("c_use_line", Math.min(mine, n.alloc), n.alloc, n.total, unitLabel))}${n.other ? ` · <span class="n-never">${esc(t("c_down"))} ${n.other}</span>` : ""}</div>`;
-        pieZoom[zkey] = {title: `${c.name} · ${name}`, unit: unitLabel, hcol, rings: [{label: "", name, n, mine, free: h ? h.free : 0}]};
+        pie = donut(name, n, unitLabel, mine, h ? h.free : 0, hcol, fill);
+        useLine = `<div class="sm">${esc(t("c_use_line", Math.min(mine, n.alloc), n.alloc, n.total, unitLabel))}${plannedNote(n)}${n.other ? ` · <span class="n-never">${esc(t("c_down"))} ${n.other}</span>` : ""}</div>`;
+        pieZoom[zkey] = {title: `${c.name} · ${name}`, unit: unitLabel, hcol, fill, rings: [{label: "", name, n, mine, free: h ? h.free : 0}]};
       }
       pie = `<span class="pie-ring" data-zoom="${esc(zkey)}">${pie}</span>`;
       pieZoom[zkey].donut = donut;
