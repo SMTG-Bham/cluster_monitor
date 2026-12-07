@@ -24,6 +24,9 @@ formula, SQLite vs files storage, `configedit`, the stdlib-only rule, (with `nod
 that every UI string exists in both languages, and (with Chrome and `websocket-client`) clicks in a real headless
 browser: the top filters, the search box and the phone layout. Add a test with each change.
 
-## Icons
+## Icons and screenshots
 
 `python tools/make_icons.py` regenerates the 急 icons in `static/` (needs Pillow and a kaishu font).
+
+`python tools/readme_shots.py` regenerates the README screenshots in `docs/img/` from demo data (needs Chrome and
+websocket-client).

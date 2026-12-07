@@ -28,7 +28,13 @@ in `~/.ssh/config` if you use aliases or jump hosts). `install.py` installs Flas
 ## See your status
 
 Open <http://127.0.0.1:8787> and click **Refresh** (if you didn't let `install.py` start it, run `python3 app.py`
-first). You get:
+first).
+
+<p align="center"><img src="docs/img/pies.png" alt="Two cluster cards with one ring per partition"></p>
+<p align="center"><sub>Demo data. One ring per partition: green = your running jobs, gold = idle and within your
+limits (you could use it now), blue = other users, red = down or drained.</sub></p>
+
+You get:
 
 - **one card per cluster**: your running and queued jobs per QoS and partition, how busy each partition is, and a
   rough expected wait;

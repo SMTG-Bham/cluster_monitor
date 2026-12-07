@@ -23,7 +23,12 @@ Windows 上用 `python` 代替 `python3`。详细说明：[docs/zh/install.md](d
 
 ## 看状态
 
-打开 <http://127.0.0.1:8787>，点**立即刷新**（没让 `install.py` 自动启动的话，先运行 `python3 app.py`）。你会看到：
+打开 <http://127.0.0.1:8787>，点**立即刷新**（没让 `install.py` 自动启动的话，先运行 `python3 app.py`）。
+
+<p align="center"><img src="docs/img/pies.zh-CN.png" alt="两个集群卡片，每个分区一个圆环"></p>
+<p align="center"><sub>演示数据。每个分区一个圆环：绿 = 你在跑的 job，金 = 空闲而且没超你的额度（现在交就能用上），蓝 = 别人在用，红 = 宕机 / 维护。</sub></p>
+
+你会看到：
 
 - **每个集群一张卡片**：每个 QoS 和分区上你在跑、在排的 job，每个分区有多忙，大概要等多久；
 - **job 表**：按名字分组（一条依赖链就是一行），每个排队的 job 为什么在等，上次刷新以来结束了哪些；
