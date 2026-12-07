@@ -125,9 +125,15 @@ class BrowserTest(unittest.TestCase):
         p.js("localStorage.setItem('hpcdash.lang', JSON.stringify('en'))")
         p.go(self.url)
         p.wait("typeof lastData !== 'undefined' && !!lastData && !!fullData")
-        # demo：别人排队的 job 之间主要差在 fairshare（4000 / 2000 / 100 / 3000），QoS 差一点（800 / 700）
-        foot = p.js("[...document.querySelectorAll('#ovGrid .card-foot')].map(e => e.textContent).join('|')")
-        self.assertIn("queue order: fairshare only", foot)
+        # 卡片底部只写排位：demo 里 fairshare 比我高的 2 个人（bob、carol），我排第 3 / 3
+        foot = p.js("document.querySelector('#ovGrid .card-foot').textContent")
+        self.assertIn("fairshare rank 3 / 3", foot)
+        self.assertNotIn("queue order", foot)
+        # 点 ? 展开：原始值表格、排队计算（别人排队的 job 之间主要差在 fairshare）
+        p.click('#ovGrid [data-fs-toggle="demo"]')
+        more = p.js("document.querySelector('#ovGrid .card-foot .fs-more').textContent")
+        self.assertIn("queue order: fairshare only", more)
+        self.assertIn("LevelFS", more)
         self.assertEqual(p.errors, [])
 
     def test_quota_ring_without_node_info(self):

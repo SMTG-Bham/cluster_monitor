@@ -77,7 +77,9 @@ gaps before the nodes are needed by higher-priority jobs. It is not a controlled
 limits were often submitted at different times), so treat it as a hint.
 
 The gold part of each ring fills clockwise; one cycle takes longer the more jobs would be ahead of a job submitted
-now (from `sprio`). The card's last line says what decides the queue order, e.g. `queue order: fairshare only` or
+now (from `sprio`). The card's last line gives your fairshare rank among users with queued jobs (e.g. `fairshare rank 40 / 45`); its `?`
+opens the raw values per account (FairShare, LevelFS, share, usage) and what decides the queue order, e.g.
+`queue order: fairshare only` or
 `queue order: fairshare 77% · time queued 15%`: how much each part of the priority actually differs between the jobs
 queued now (from `sprio`), or the configured weights when other users' jobs aren't visible. When it is fairshare only,
 waiting doesn't move you up; only your recent usage decaying does.

@@ -232,6 +232,11 @@
   .alertbox .ah button{font-size:11px;padding:0 7px;margin-left:8px;font-weight:400;}
   .alertbox .cpbtn{font-size:11px;padding:0 8px;margin-left:8px;}
   .card-h .cinfo{color:var(--muted);cursor:help;font-size:13px;margin-left:2px;}
+  .card-foot .qbtn{vertical-align:1px;margin-left:4px;}
+  .card-foot .fs-more{margin-top:6px;line-height:1.7;}
+  .card-foot .fs-more table{width:auto;font-size:12px;margin-bottom:4px;}
+  .card-foot .fs-more td, .card-foot .fs-more th{padding:1px 10px 1px 0;border:none;text-align:left;font-weight:400;color:var(--muted);}
+  .card-foot .fs-more td.n{text-align:right;font-variant-numeric:tabular-nums;color:var(--text);}
   .card-h .cinfo:hover{color:var(--text);}
   .alertbox .ai{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;padding:2px 0;}
   .alertbox .ai .k{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:var(--warn-bg);color:var(--warn);}
@@ -805,14 +810,17 @@ const I18N = {
     tr_prio: "排队时的优先级", tr_wait: "实际等待（对数）", tr_none: "这段时间没有数据",
     tr_tip_jobs: (t, r, p) => `${t}\n在跑 ${r} · 排队 ${p}`, tr_tip_usage: (t, u) => `${t}\n用量 ${u} 核时`,
     tr_tip_prio: (t, p) => `${t}\n优先级 ${p}`, tr_tip_wait: (id, t, w) => `#${id}\n${t} 可以开始排队，等了 ${w}`,
+    fs_rank: "fairshare 排位", fs_th_acct: "账户", fs_th_share: "份额", fs_th_usage: "用量占比",
+    fs_more_tip: "fairshare 的原始值、各账户、排队计算、优先级权重",
+    fs_algo: "Fair Tree：按 份额 ÷ 用量（LevelFS）排名换算成 0–1，先在账户之间比，再在同一账户的用户之间比。",
     fs_one: (v, s) => `fairshare <b>${v}</b>${s ? `（${s}）` : ""}`,
     fs_many: (a, b, n) => `fairshare <b>${a} – ${b}</b>（${n} 个账户）`,
     fs_used_x: x => `用了份额的 ${x} 倍`, fs_unused: "最近没用过",
     fs_cmp: (cls, h, n) => `比 ${n} 个有排队 job 的用户里的 <span class="${cls}" style="font-weight:600">${h}</span> 个低`,
     fs_rule_only: k => `排队计算：只看 ${k}`, fs_rule: s => `排队计算：${s}`,
     fs_factor: {age: "排队时长", fairshare: "fairshare", qos: "QoS", partition: "分区", jobsize: "job 大小", assoc: "账户", site: "site"},
-    fs_rule_tip: "排队计算 = 现在排队的 job 之间，优先级里每一项实际差多少（标准差）占的比例：大家都一样的项不影响先后",
-    fs_rule_tip_w: "排队计算 = 按配置的优先级权重（看不到别人排队的 job，或者太少，没法按实际差别算；同一个 QoS / 分区里比，所以不算 QoS 和分区）",
+    fs_rule_tip: "（按现在排队的 job 之间，优先级里每一项实际差多少算；大家都一样的项不影响先后）",
+    fs_rule_tip_w: "（按配置的优先级权重：看不到别人排队的 job，或者太少；同一个 QoS / 分区里比，所以不算 QoS 和分区）",
     fs_tip: "fairshare 0–1，越高优先级越高：用得比份额多就降，随着用量衰减慢慢回升",
     fs_weights: "优先级权重：",
     th_rank: "排位", th_rank_tip: "你在这个分区最靠前的那个排队 job 排第几 / 一共几个（只算现在能开始的：等依赖、被 hold 的不算）。backfill 仍可能让小 job 插队。悬停看详细",
@@ -1059,14 +1067,17 @@ const I18N = {
     tr_prio: "Priority when queued", tr_wait: "Actual wait (log)", tr_none: "No data in this period",
     tr_tip_jobs: (t, r, p) => `${t}\nrunning ${r} · queued ${p}`, tr_tip_usage: (t, u) => `${t}\nusage ${u} CPU-h`,
     tr_tip_prio: (t, p) => `${t}\npriority ${p}`, tr_tip_wait: (id, t, w) => `#${id}\neligible ${t}, waited ${w}`,
+    fs_rank: "fairshare rank", fs_th_acct: "account", fs_th_share: "share", fs_th_usage: "usage share",
+    fs_more_tip: "Raw fairshare values, accounts, queue order, priority weights",
+    fs_algo: "Fair Tree: ranks by share ÷ usage (LevelFS), scaled to 0–1, first between accounts, then between users of an account.",
     fs_one: (v, s) => `fairshare <b>${v}</b>${s ? ` (${s})` : ""}`,
     fs_many: (a, b, n) => `fairshare <b>${a} – ${b}</b> (${n} accounts)`,
     fs_used_x: x => `used ${x}× your share`, fs_unused: "unused lately",
     fs_cmp: (cls, h, n) => `lower than <span class="${cls}" style="font-weight:600">${h}</span> of ${n} users with queued jobs`,
     fs_rule_only: k => `queue order: ${k} only`, fs_rule: s => `queue order: ${s}`,
     fs_factor: {age: "time queued", fairshare: "fairshare", qos: "QoS", partition: "partition", jobsize: "job size", assoc: "association", site: "site"},
-    fs_rule_tip: "Queue order = how much each part of the priority actually differs between the jobs queued now (standard deviation), as a share: parts that are the same for everyone don't change the order",
-    fs_rule_tip_w: "Queue order = the configured priority weights (other users' queued jobs not visible or too few to measure the actual differences; QoS and partition left out, as they're the same within one queue)",
+    fs_rule_tip: "(from how much each part of the priority actually differs between the jobs queued now; parts that are the same for everyone don't change the order)",
+    fs_rule_tip_w: "(from the configured priority weights: other users' queued jobs not visible or too few; QoS and partition left out, as they're the same within one queue)",
     fs_tip: "fairshare 0–1, higher = more priority: drops when you use more than your share, recovers as usage decays",
     fs_weights: "Priority weights: ",
     th_rank: "Position", th_rank_tip: "Where your best-placed pending job in this partition stands / how many (only jobs that can start now: waiting on deps or held don't count). Backfill can still start small jobs out of order. Hover for details",
@@ -1932,28 +1943,43 @@ function rankTag(j){
   const x = ps.reduce((a, b) => b.ahead < a.ahead ? b : a);
   return ` <span class="rank ${rankCls(x.ahead, x.competing + 1)}" title="${esc(prioTip(j))}">#${x.ahead + 1}/${x.competing + 1}</span>`;
 }
-// 卡片底部一行：fairshare、和别人比、优先级主要看什么
+// 卡片底部一行：只写 fairshare 排位（在有排队 job 的用户里第几）和一个 ?；点 ? 在下面展开原始值和其余信息
+const fsOpen = new Set();
 function fairshareLine(c){
   const fs = c.fairshare;
   if (!fs) return "";
   const accts = [...(fs.accounts || [])].sort((a, b) => (a.fairshare ?? 0) - (b.fairshare ?? 0));
   const vals = accts.map(a => a.fairshare).filter(v => v !== null && v !== undefined);
-  const main = accts.length === 1 ? t("fs_one", sig(accts[0].fairshare), shareTxt(accts[0]))
-    : vals.length ? t("fs_many", sig(Math.min(...vals)), sig(Math.max(...vals)), accts.length) : "fairshare ?";
   const u = fs.users || {};
-  const cmp = fs.sees_others && u.with_pending ? t("fs_cmp", rankCls(u.higher_fairshare, u.with_pending), u.higher_fairshare, u.with_pending) : "";
+  const rank = fs.sees_others && u.with_pending
+    ? `${t("fs_rank")} <b class="${rankCls(u.higher_fairshare, u.with_pending + 1)}">${u.higher_fairshare + 1}</b> / ${u.with_pending + 1}`
+    : accts.length === 1 ? t("fs_one", sig(accts[0].fairshare), "")
+    : vals.length ? t("fs_many", sig(Math.min(...vals)), sig(Math.max(...vals)), accts.length) : "fairshare ?";
+  // ? 里：每个账户的原始值、和别人比、排队计算、权重、算法说明
   const w = Object.entries(fs.weights || {}).filter(([, v]) => v > 1).sort((a, b) => b[1] - a[1]);
-  // 排队计算：排队的 job 之间各项分数实际差多少（后端算的 order_by）；没有就按配置的权重。≥ 90% 的一项 = "只看它"，其余列出 ≥ 10% 的
-  // 按权重时不算 QoS 和分区：同一个 QoS / 分区里排队，这两项人人一样
   const wq = w.filter(([k]) => k !== "qos" && k !== "partition"), wSum = wq.reduce((a, [, v]) => a + v, 0);
   const ob = (fs.order_by && fs.order_by.length ? fs.order_by : wq.map(([k, v]) => [k, v / wSum])).filter(([, x]) => x >= 0.1);
   const fName = k => (t("fs_factor") || {})[k] || k;
   const lead = !ob.length ? "" : ob[0][1] >= 0.9 ? t("fs_rule_only", fName(ob[0][0]))
     : t("fs_rule", ob.map(([k, x]) => `${fName(k)} ${Math.round(100 * x)}%`).join(" · "));
-  const tip = [t("fs_tip"), t(fs.order_by ? "fs_rule_tip" : "fs_rule_tip_w"), t("fs_weights") + w.map(([k, v]) => `${k} ${kFmt(v)}`).join(", "),
-    ...(accts.length > 1 ? accts.map(a => `${a.account}: ${sig(a.fairshare)}  ${shareTxt(a)}`) : [])].join("\n");
-  return `<div class="card-foot" title="${esc(tip)}">${[main, cmp, lead].filter(Boolean).join(" · ")}</div>`;
+  const acctRows = accts.map(a => `<tr><td>${esc(a.account)}</td><td class="n"><b>${sig(a.fairshare)}</b></td><td class="n">${a.eff_usage === 0 ? "∞" : sig(a.level_fs)}</td>`
+    + `<td class="n">${sig(a.norm_shares)}</td><td class="n">${sig(a.eff_usage)}</td><td class="n">${kFmt(a.raw_usage || 0)}</td><td>${esc(shareTxt(a) || "")}</td></tr>`).join("");
+  const more = `<div class="fs-more">`
+    + `<table><thead><tr><th>${t("fs_th_acct")}</th><th>FairShare</th><th>LevelFS</th><th>${t("fs_th_share")}</th><th>${t("fs_th_usage")}</th><th>RawUsage</th><th></th></tr></thead><tbody>${acctRows}</tbody></table>`
+    + (fs.sees_others && u.with_pending ? `<div>${t("fs_cmp", rankCls(u.higher_fairshare, u.with_pending), u.higher_fairshare, u.with_pending)}</div>` : "")
+    + (lead ? `<div>${esc(lead)} <span class="muted">${esc(t(fs.order_by ? "fs_rule_tip" : "fs_rule_tip_w"))}</span></div>` : "")
+    + (w.length ? `<div>${esc(t("fs_weights") + w.map(([k, v]) => `${fName(k)} ${kFmt(v)}`).join(", "))}</div>` : "")
+    + `<div class="muted">${esc(t("fs_tip"))}</div><div class="muted">${esc(t("fs_algo"))}</div></div>`;
+  const open = fsOpen.has(c.name);
+  return `<div class="card-foot">${rank} <button class="qbtn${open ? " on" : ""}" data-fs-toggle="${esc(c.name)}" title="${esc(t("fs_more_tip"))}">?</button>${open ? more : ""}</div>`;
 }
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("[data-fs-toggle]");
+  if (!b) return;
+  const k = b.dataset.fsToggle;
+  if (fsOpen.has(k)) fsOpen.delete(k); else fsOpen.add(k);
+  renderOverview();
+});
 
 // ---------------- 单元格 ----------------
 function whereCell(j){
@@ -3296,7 +3322,7 @@ document.addEventListener("click", async e => {
 });
 // ---- 说明文字：点 ? 显示 / 隐藏这个区块的说明 ----
 document.addEventListener("click", e => {
-  const b = e.target.closest ? e.target.closest(".qbtn") : null;
+  const b = e.target.closest ? e.target.closest(".qbtn[data-q]") : null;   // 只管区块说明的 ?（fairshare 的 ? 自己处理）
   if (!b) return;
   e.stopPropagation();
   const k = b.dataset.q, on = !document.body.classList.contains("q-" + k);
