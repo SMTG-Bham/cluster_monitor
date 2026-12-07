@@ -101,6 +101,7 @@ class BrowserTest(unittest.TestCase):
         self.assertTrue(p.js("document.querySelector('#clusterDD [data-fc=\"demo\"]').disabled"))
         p.click('#clusterDD [data-vis-cluster="demo"]')              # 恢复
         p.wait("fetch('api/jobs').then(r => r.json()).then(d => d.clusters.find(c => c.name === 'demo').visible === true)")
+        p.wait("!!document.querySelector('#ovGrid [data-refresh=\"demo\"]')")   # 页面重画比接口晚一点
         self.assertEqual(self.state()["cards"], ["demo", "demo2"])
 
     def test_search_icon(self):
