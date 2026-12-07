@@ -341,6 +341,7 @@
   .viz .rk-ax span{position:absolute;top:3px;left:0;transform:translateX(-50%);font-size:10px;color:var(--muted);font-style:normal;white-space:nowrap;}
   .viz .rk-ends{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);}
   .viz .rk-line{font-size:12px;color:var(--muted);margin-top:2px;}
+  .viz .rk-line.rk-bf{color:var(--h-bad, var(--bad));}
   .viz .pies{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px 18px;margin:2px 0 4px;}
   .viz .pie{display:flex;gap:12px;align-items:center;min-width:0;}
   .viz .morepies{margin:2px 0 6px;border:1px dashed transparent;border-radius:6px;}
@@ -730,6 +731,8 @@ const I18N = {
     c_alloc: "在用", c_idle: "空闲", c_down: "宕机 / 维护", c_mine_use: "我在跑的占用", c_others_use: "别人在用",
     c_planned: "空着、但 Slurm 已经留给优先级更高的排队 job（时限够短的话可能插得进去）", c_planned_short: "留给排队的",
     c_run_left: (id, nm, left, lim, pct) => `#${id} ${nm}：还剩 ${left} / ${lim}（${pct}%）。绿色越细 = 越快跑完`,
+    rk_bf_beyond: (d, a, age0) => `backfill 每轮只看按优先级排的前 ${d} 个排队 job（sdiag），这个分区里你前面就有 ${a} 个：轮不到你，时限改短也插不进去`
+      + (age0 ? "；这个集群排队时长不加优先级，等也不会往前，只能等用量衰减（fairshare）" : ""),
     c_wbl_head: "过去按申请时限：", c_wbl_item: (lim, med, b) => `${lim} 中位 ${med}（${b} 批）`,
     c_wbl_detail: (lim, n, b, med, p75) => `${lim}：${n} 个 job / ${b} 批，中位 ${med}，P75 ${p75}`,
     c_wbl_tip: "你自己在这个分区开始过的 job（最近 60 天），按申请的时限分组，从可以排队到开始的实际等待。一起交的一批（半小时内可以排队的）只算一次：先取每批的中位数，再取各批的中位数。\n时限短的等得少，多半是 backfill 能把它塞进空档。不是对照实验（不同时限的 job 往往不是同一时段交的），只作参考",
@@ -969,6 +972,8 @@ const I18N = {
     c_alloc: "allocated", c_idle: "idle", c_down: "down / drained / maintenance", c_mine_use: "used by my running jobs", c_others_use: "used by others",
     c_planned: "idle, but Slurm has already set it aside for higher-priority queued jobs (a short enough job may still fit in)", c_planned_short: "set aside for the queue",
     c_run_left: (id, nm, left, lim, pct) => `#${id} ${nm}: ${left} left of ${lim} (${pct}%). Thinner green = ends sooner`,
+    rk_bf_beyond: (d, a, age0) => `Backfill only looks at the top ${d} queued jobs by priority each cycle (sdiag), and ${a} are ahead of you in this partition alone: it won't reach you, so a shorter time limit won't help`
+      + (age0 ? "; waiting doesn't raise priority on this cluster (age weight 0), only your usage decaying (fairshare) does" : ""),
     c_wbl_head: "Past waits by time limit: ", c_wbl_item: (lim, med, b) => `${lim} median ${med} (${b} batches)`,
     c_wbl_detail: (lim, n, b, med, p75) => `${lim}: ${n} jobs / ${b} batches, median ${med}, P75 ${p75}`,
     c_wbl_tip: "Your own jobs that started in this partition (last 60 days), grouped by the time limit they asked for: how long each waited from eligible to start. A batch submitted together (eligible within the same half hour) counts once: the median of each batch, then the median over batches.\nShorter limits waiting less usually means backfill can fit them into gaps. Not a controlled experiment (jobs with different limits were often submitted at different times): a hint only",
@@ -1522,6 +1527,7 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
     : `<div class="empty">${t(noQosKey(c))}</div>`;
   // 排位：每个分区一条"队伍"（左边先开始）：绿 = 我在跑的，黄 = 我排队的 job 在队伍里的位置，蓝 = 别人排队的；
   // 用普通 HTML 画（不是缩放的 SVG），手机上字也是正常大小
+  const fsAll0 = c.fairshare || {};
   const load = pn => ((rankBy[pn] || {}).n || 0) + (runBy[pn] || 0);
   const pnames = [...new Set([...Object.keys(rankBy), ...Object.keys(runBy)])].sort((a, b) => load(b) - load(a));
   if (pnames.length){
@@ -1540,9 +1546,14 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
       const wh = r && st.worst_h ? st.worst_h[Math.min(r.best.ahead, st.worst_h.length - 1)] : null;
       const line = r && st.competing ? t("rk_line", r.best.ahead, r.best.users_ahead, kFmt(r.lo) + (kFmt(r.hi) !== kFmt(r.lo) ? "–" + kFmt(r.hi) : ""), kFmt(st.median))
         : r ? t("rank_alone", pn, r.n) : t("c_run_only", nr, st.competing || 0);
+      // backfill 每轮只看按优先级排的前 bf_depth 个 job（sdiag）：只在这个分区里你前面就已经有这么多时才说
+      //（全集群的排位只会更靠后，所以这时可以肯定轮不到；时限改短也没用）。排队时长不加分的集群再补一句
+      const ss = c.sched_stats || {}, bfNote = r && ss.bf_depth && r.best.ahead >= ss.bf_depth
+        ? t("rk_bf_beyond", ss.bf_depth, r.best.ahead, ((fsAll0.weights || {}).age ?? null) === 0) : "";
       return `<div class="rk"><div class="rk-h"><b>${esc(pn)}</b>${pos}<span class="muted">${esc(t("c_mine", a ? a.r : nr, a ? a.p - a.d - a.h - a.nv : r ? r.n : 0))}</span></div>`
         + bar + ax + (q ? `<div class="rk-ends"><span>${esc(t("rk_front"))}</span><span>${esc(t("rk_back"))}</span></div>` : "")
-        + `<div class="rk-line">${esc(line)}${wh !== null ? ` · <span${tip(t("rk_ax_tip"))}>${esc(t("rk_worst", wcFmt(wh)))}</span>` : ""}</div></div>`;
+        + `<div class="rk-line">${esc(line)}${wh !== null ? ` · <span${tip(t("rk_ax_tip"))}>${esc(t("rk_worst", wcFmt(wh)))}</span>` : ""}</div>`
+        + (bfNote ? `<div class="rk-line rk-bf">${esc(bfNote)}</div>` : "") + `</div>`;
     });
     out += `<div class="sub">${esc(t("c_rank_head"))}</div>` + rows.join("")
       + legend([["", "background:var(--ok)", t("c_leg_run")], ["", "background:var(--warn)", t("c_leg_mine")], ["", "background:var(--rk-others)", t("c_leg_others")]]);

@@ -78,4 +78,8 @@ limits were often submitted at different times), so treat it as a hint.
 
 The gold part of each ring fills clockwise; one cycle takes longer the more jobs would be ahead of a job submitted
 now (from `sprio`). On clusters where your priority is so low that backfill never reaches your jobs, a shorter time
-limit won't help: the position strip and the slow gold show that.
+limit won't help. When the jobs ahead of you in one partition alone already outnumber what backfill looks at per cycle
+(`sdiag`), the position strip says so in red, and adds when waiting doesn't raise priority on that cluster (age weight 0).
+
+`sbatch --test-only` is not used to suggest a time limit: on the clusters we checked it gave the same start for 30 min
+and 47 h, so it doesn't seem to model backfill.
