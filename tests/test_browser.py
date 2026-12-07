@@ -180,6 +180,20 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(p.js("[...document.querySelectorAll('#ovGrid .card')][0].querySelectorAll('.qgroup .pie').length"), 2)
         self.assertEqual(p.errors, [])
 
+    def test_qos_filter_has_a_chip(self):
+        p = self.load()
+        all_jobs = p.js("lastData.jobs.length")
+        # 点 QoS 组的标题 = Jobs 只看这个 QoS（和表格里点 QoS 行一样），"Jobs"旁边出现能取消的标签
+        p.click('#ovGrid .qg-h[data-qos="demo|normal"]')
+        self.assertEqual(p.js("filters.qos"), "demo|normal")
+        self.assertTrue(p.js("document.getElementById('qosChip').style.display !== 'none'"))
+        self.assertTrue(p.js("[...document.querySelectorAll('#ganttWrap text.lab')].every(e => e.textContent.startsWith('demo ·'))"))
+        p.click("#qosChip")
+        self.assertEqual(p.js("filters.qos"), "")
+        self.assertEqual(p.js("document.getElementById('qosChip').style.display"), "none")
+        self.assertEqual(p.js("lastData.jobs.length"), all_jobs)
+        self.assertEqual(p.errors, [])
+
     def test_search_icon(self):
         p = self.load()
         is_open = "document.getElementById('srch').classList.contains('open')"

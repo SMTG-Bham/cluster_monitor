@@ -362,6 +362,7 @@
   .viz .qgroup{min-width:0;}
   .viz .qg-h{font-size:12px;color:var(--muted);margin:2px 0 4px;padding-bottom:3px;border-bottom:1px solid var(--border);cursor:help;}
   .viz .qg-h b{font-size:13px;margin-right:4px;}
+  .viz .qg-h{cursor:pointer;} .viz .qg-h.sel{border-bottom-color:var(--accent);} .viz .qg-h.sel b{text-decoration:underline;}
   .viz .morepies .more-h{cursor:pointer;font-size:12px;color:var(--muted);padding:3px 0;user-select:none;}
   .viz .morepies .more-h:hover{color:var(--text);}
   .viz .morepies .tri{display:inline-block;font-size:9px;transition:transform .15s;}
@@ -501,7 +502,7 @@
   </div>
 
   <h2>Jobs <button class="viewBtn" data-view="jobs"></button><button id="expandAll" data-i18n="expand_all"></button><button id="collapseAll" data-i18n="collapse_all"></button>
-    <span class="tag cfg" id="partChip" style="display:none"></span><button class="qbtn" data-q="jobs" data-i18n-title="q_title">?</button>
+    <span class="tag cfg" id="partChip" style="display:none"></span><span class="tag cfg" id="qosChip" style="display:none"></span><button class="qbtn" data-q="jobs" data-i18n-title="q_title">?</button>
     <span class="muted hint" data-q="jobs" data-i18n="jobs_hint"></span></h2>
   <div id="ganttWrap" class="tablewrap viz"></div>
   <div class="tablewrap" id="jobsTableWrap">
@@ -690,7 +691,7 @@ const I18N = {
     nodes_tip: "已用 / 空闲 / 总数（另有 其他 = 下线或维护中）", part_default: "默认",
     part_multi_tip: "排队中的 job 可以同时排在好几个分区（哪个先有空位去哪），每个分区都会算一次",
     part_no_info: c => c.scheduler === "sge" ? "SGE 没有分区信息，只按你的 job 的并行环境（PE）统计" : "这个集群看不到 sinfo（没权限），只统计你自己的 job",
-    part_chip: p => `分区：${p} ✕`,
+    part_chip: p => `分区：${p} ✕`, qos_chip: q => `QoS：${q} ✕`, qg_click: "点一下：下面的 Jobs 只看这个 QoS（再点取消）",
     al_waitlog_full_msg: (s, l) => `${s} MB > ${l} MB，已停止写入等待时间数据。清理或归档这个文件夹，或调大 config.yaml 里的 waitlog_max_mb：`,
     done_title: "上次刷新以来结束", done_none: "两次刷新之间没有 job 结束",
     done_since: (a, b) => `${a} → ${b}`, done_exit: "退出码", done_end: "结束", done_ran: "跑了",
@@ -948,7 +949,7 @@ const I18N = {
     nodes_tip: "allocated / idle / total (other = down or drained)", part_default: "default",
     part_multi_tip: "A pending job can queue in several partitions at once (it goes wherever frees up first); it is counted in each",
     part_no_info: c => c.scheduler === "sge" ? "SGE has no partition info; grouped by the parallel environment (PE) of your jobs" : "sinfo isn't allowed on this cluster; only your own jobs are counted",
-    part_chip: p => `Partition: ${p} ✕`,
+    part_chip: p => `Partition: ${p} ✕`, qos_chip: q => `QoS: ${q} ✕`, qg_click: "Click: show only this QoS in Jobs below (click again to undo)",
     al_waitlog_full_msg: (s, l) => `${s} MB > ${l} MB, stopped writing wait-time data. Clean up or archive the folder, or raise waitlog_max_mb in config.yaml: `,
     done_title: "Finished since last refresh", done_none: "No job finished between the last two refreshes",
     done_since: (a, b) => `${a} → ${b}`, done_exit: "Exit", done_end: "Ended", done_ran: "Ran",
@@ -1662,7 +1663,8 @@ function cardChart(c, ov, rankBy, fsParts, runBy){
   const qosHead = q => {
     if (!q || !showHeads) return "";
     const [hq, unitLabel] = hqOf(q), col = hq.unlimited ? "" : hrLevel(hq) === "gold" ? "var(--gold)" : drainColor(hq).text;
-    return `<div class="qg-h"${tip(`${hq.label}：${hrNote(hq, unitLabel)}`)}><b${col ? ` style="color:${col}"` : ""}>${esc(q)}</b>${hq.unlimited ? "" : " " + hrHtml(hq, unitLabel, "")}</div>`;
+    const key = c.name + "|" + q;
+    return `<div class="qg-h${filters.qos === key ? " sel" : ""}" data-qos="${esc(key)}"${tip(`${hq.label}：${hrNote(hq, unitLabel)}\n${t("qg_click")}`)}><b${col ? ` style="color:${col}"` : ""}>${esc(q)}</b>${hq.unlimited ? "" : " " + hrHtml(hq, unitLabel, "")}</div>`;
   };
   const groupsHtml = qOrder.map(q => {
     const nmz = shownNames.filter(nm => tileQos[nm] === q);
@@ -2396,6 +2398,10 @@ function renderOverview(){
   const chip = document.getElementById("partChip");
   chip.style.display = filters.part ? "" : "none";
   chip.textContent = filters.part ? t("part_chip", filters.part.replace("|", " / ")) : "";
+  // 按 QoS 筛选（点表格里的 QoS 行 / 圆环视图里 QoS 组的标题）也要看得见、能取消，不然记在浏览器里就成了隐形的筛选
+  const qchip = document.getElementById("qosChip");
+  qchip.style.display = filters.qos ? "" : "none";
+  qchip.textContent = filters.qos ? t("qos_chip", filters.qos.replace("|", " / ")) : "";
   if (ovCollapsed) return;
   grid.innerHTML = (lastData.clusters || []).map(overviewCard).join("");
 }
@@ -2779,10 +2785,11 @@ document.getElementById("ovGrid").addEventListener("click", e => {
   if (e.target.closest("details")) return;
   const part = e.target.closest("tr[data-part]");
   if (part){ setFilter("part", filters.part === part.dataset.part ? "" : part.dataset.part); return; }
-  const q = e.target.closest("tr[data-qos]");
+  const q = e.target.closest("tr[data-qos], .qg-h[data-qos]");
   if (q) setFilter("qos", filters.qos === q.dataset.qos ? "" : q.dataset.qos);
 });
 document.getElementById("partChip").addEventListener("click", () => setFilter("part", ""));
+document.getElementById("qosChip").addEventListener("click", () => setFilter("qos", ""));
 document.querySelectorAll(".viewBtn").forEach(b => b.addEventListener("click", () => {
   views[b.dataset.view] = isChart(b.dataset.view) ? "data" : "chart";
   savePref("views", views);
