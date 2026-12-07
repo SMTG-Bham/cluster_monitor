@@ -1821,6 +1821,29 @@ def api_history():
     return jsonify(h)
 
 
+@app.route("/api/history.csv")
+def api_history_csv():
+    """导出排队记录（waitlog 的 jobs，全部列）：和"排队历史"同样的筛选 ?days=30&cluster=&qos=&q=，下载成 CSV"""
+    import csv
+    import io
+    if not backend.waitlog:
+        abort(404)
+    try:
+        days = float(request.args.get("days") or 0) or None
+    except ValueError:
+        days = None
+    rows = backend.waitlog.export_rows(days=days, cluster=request.args.get("cluster", ""),
+                                       qos=request.args.get("qos", ""), search=request.args.get("q", "").strip())
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=waitlog.JOB_COLUMNS, extrasaction="ignore")
+    w.writeheader()
+    w.writerows(rows)
+    parts = ["waitlog-jobs", request.args.get("cluster") or "", f"{int(days)}d" if days else "all", datetime.now().strftime("%Y%m%d-%H%M")]
+    name = "-".join(re.sub(r"[^\w.-]", "_", x) for x in parts if x) + ".csv"
+    return app.response_class("\ufeff" + buf.getvalue(), mimetype="text/csv",   # BOM：Excel 打开中文不乱码
+                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @app.route("/api/trends")
 def api_trends():
     """趋势图（排队历史那一块）：?days=21"""

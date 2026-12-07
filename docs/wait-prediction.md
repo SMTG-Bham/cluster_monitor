@@ -31,7 +31,8 @@ keeps plain CSV / JSON files.
 The "Queue history" section at the bottom of the page (collapsed by default) reads this
 data: per cluster × QoS, how many jobs started and their median / P25–P75 / P90 / max wait
 (start − eligible), plus a searchable list of past jobs with submit / start / end times. It has its own cluster
-selector and does not follow the filters at the top.
+selector and does not follow the filters at the top. **Export CSV** downloads the queue records with the current filter (period, cluster, QoS, search): one row
+per job, every waitlog column.
 
 ## Wait prediction (predictor.py)
 

@@ -475,10 +475,8 @@ class WaitLog:
                 "usage_half_days": USAGE_HALF_DAYS, "clusters": out}
 
     # ---------------- 网页上的"排队历史" ----------------
-    def history(self, days=None, cluster="", qos="", search="", limit=300, now=None):
-        """按 集群 × QoS 统计已经开始的 job 等了多久，再列出最近的 job。
-        days: 只看最近几天开始的（没开始的看 结束/可以排队/提交 时间；None = 全部）；qos = "集群|QoS"，只筛下面的 job 列表，
-        统计表总是全部 QoS"""
+    def _pick(self, days=None, cluster="", search="", now=None):
+        """按 时间范围 / 集群 / 搜索 挑出 job：[(最近一次有动静的时间, 行)]"""
         now = now or datetime.now()
         since = now - timedelta(days=days) if days else None
         needle = search.lower()
@@ -498,7 +496,19 @@ class WaitLog:
                     "state", "gpu_type")).lower():
                 continue
             picked.append((t or datetime.min, r))
+        return picked
 
+    def export_rows(self, days=None, cluster="", qos="", search="", now=None):
+        """导出用：和"排队历史"同样的筛选（qos = "集群|QoS"），全部列，最近的在前"""
+        q_cluster, _, q_name = qos.partition("|")
+        return [r for _, r in sorted(self._pick(days, cluster, search, now), key=lambda x: x[0], reverse=True)
+                if not qos or (r.get("cluster") == q_cluster and (r.get("qos") or "") == q_name)]
+
+    def history(self, days=None, cluster="", qos="", search="", limit=300, now=None):
+        """按 集群 × QoS 统计已经开始的 job 等了多久，再列出最近的 job。
+        days: 只看最近几天开始的（没开始的看 结束/可以排队/提交 时间；None = 全部）；qos = "集群|QoS"，只筛下面的 job 列表，
+        统计表总是全部 QoS"""
+        picked = self._pick(days, cluster, search, now)
         groups = {}
         for _, r in picked:
             g = groups.setdefault((r.get("cluster", ""), r.get("qos", "")), {"waits": [], "pending": 0, "no_start": 0})

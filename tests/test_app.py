@@ -107,6 +107,20 @@ class RefreshTest(unittest.TestCase):
                 if not row.startswith("#"):
                     self.assertEqual(len(row.split("\t")), len(cols), (path, row))
 
+    def test_history_csv_export(self):
+        import csv
+        import io
+        r = self.client.get("/api/history.csv?days=&cluster=demo")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.mimetype.startswith("text/csv"))
+        self.assertIn("attachment", r.headers["Content-Disposition"])
+        rows = list(csv.DictReader(io.StringIO(r.get_data(as_text=True).lstrip("\ufeff"))))
+        self.assertTrue(rows)
+        self.assertEqual({x["cluster"] for x in rows}, {"demo"})          # 按集群筛选
+        self.assertIn("wait_from_eligible_h", rows[0])                    # waitlog 的全部列
+        allr = list(csv.DictReader(io.StringIO(self.client.get("/api/history.csv").get_data(as_text=True).lstrip("\ufeff"))))
+        self.assertEqual({x["cluster"] for x in allr}, {"demo", "demo2"})
+
     def test_carbon_report(self):
         rep = self.client.get("/api/report/carbon").get_json()
         self.assertTrue(rep["ok"])

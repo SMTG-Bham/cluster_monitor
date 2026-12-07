@@ -528,6 +528,7 @@
       </select>
       <select id="histCluster"></select>
       <input type="text" id="histSearch" data-i18n-ph="hist_search_ph">
+      <button id="histExport" type="button" data-i18n="hist_export" data-i18n-title="hist_export_tip"></button>
       <span class="muted" id="histBackup"></span>
     </div>
     <div id="histChart" class="card viz"></div>
@@ -700,6 +701,7 @@ const I18N = {
     hist_title: "排队历史", hist_hint: "来自 waitlog/jobs.csv · 等待 = 开始 − 可以开始排队（依赖满足）的时间 · 点统计表一行筛选下面的 job",
     hist_d7: "最近 7 天", hist_d30: "最近 30 天", hist_d90: "最近 90 天", hist_d365: "最近一年", hist_dall: "全部",
     hist_search_ph: "搜索 job id / 名字 / 节点 / 分区",
+    hist_export: "导出 CSV", hist_export_tip: "按现在的筛选（时间、集群、QoS、搜索）导出排队记录：每个 job 一行，waitlog 的全部列（含义见 waitlog/README.md）",
     hist_backup: (s, n, d) => s ? `最近备份 ${s}（共 ${n} 份，点"立即刷新"时超过 ${d} 天会自动再备份）` : `还没有备份（点"立即刷新"时会自动备份）`,
     th_started: "已开始", th_median: "中位等待", th_iqr: "P25 – P75", th_p90: "P90", th_max: "最长",
     th_still_pd: "还在排", th_no_start: "没开始就结束",
@@ -957,6 +959,7 @@ const I18N = {
     hist_title: "Queue history", hist_hint: "From waitlog/jobs.csv · wait = start − eligible (dependencies met) · click a summary row to filter the jobs below",
     hist_d7: "Last 7 days", hist_d30: "Last 30 days", hist_d90: "Last 90 days", hist_d365: "Last year", hist_dall: "All",
     hist_search_ph: "Search job id / name / node / partition",
+    hist_export: "Export CSV", hist_export_tip: "Export the queue records with the current filter (period, cluster, QoS, search): one row per job, every waitlog column (meanings in waitlog/README.md)",
     hist_backup: (s, n, d) => s ? `Last backup ${s} (${n} kept; "Refresh" makes a new one when it is older than ${d} days)` : `No backup yet ("Refresh" will make one)`,
     th_started: "Started", th_median: "Median wait", th_iqr: "P25 – P75", th_p90: "P90", th_max: "Max",
     th_still_pd: "Pending", th_no_start: "Ended unstarted",
@@ -3033,6 +3036,10 @@ let hist = Object.assign({days: "30", cluster: "", qos: ""}, loadPref("hist", {}
 let histData = null, histSeq = 0, histFor = null;
 const fmtWait = h => h === null || h === undefined ? `<span class="n-0">—</span>` : `<span class="${hCls(h)}">${fmtH(h)}</span>`;
 
+// 导出排队记录：和上面同样的筛选（时间、集群、QoS、搜索），下载 CSV
+document.getElementById("histExport").addEventListener("click", () => {
+  location.href = "api/history.csv?" + new URLSearchParams({days: hist.days, cluster: hist.cluster, qos: hist.qos, q: hist.search});
+});
 async function loadHistory(){
   if (histCollapsed) return;
   const seq = ++histSeq;
